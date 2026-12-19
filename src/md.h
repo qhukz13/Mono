@@ -56,7 +56,7 @@ char *md_hex(MdRGB c);
 
 /* components */
 void quota_init(void);  void quota_layout(void);  void quota_set_active(gboolean on);  GtkWidget *quota_window(void);
-void quota_refresh_now(void);
+void quota_refresh_now(void); void quota_wake(void); void quota_debug_pop(int i); void music_debug_hover(gboolean on);
 void notes_init(void);  void notes_layout(void);  void notes_set_active(gboolean on);  GtkWidget *notes_window(void);
 void notes_toggle_popup(void); void notes_restyle(void);
 void clip_init(void); void clip_toggle(void); void clip_restyle(void);

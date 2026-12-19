@@ -147,7 +147,7 @@ static void cache_load(void) {
         q->minutes = json_object_get_int_member_with_default(w, "minutes", 0);
       }
       P[i].status = ST_OK;
-      g_strlcpy(P[i].err, "from cache, waiting for refresh", sizeof P[i].err);
+      g_strlcpy(P[i].err, "Showing cached values until the next refresh.", sizeof P[i].err);
     }
   }
   g_object_unref(ps);
@@ -396,7 +396,8 @@ static void on_claude_file(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEven
 /* ------------------------------------------------------------------ scheduler (one external command at a time) */
 static gboolean tick(gpointer u) {
   (void)u;
-  if (active && !P[1].busy && !P[2].busy) {
+  /* lazy: external commands run only while someone can actually see the widget */
+  if (active && !md_obscured && !P[1].busy && !P[2].busy) {
     gint64 t = mono_s();
     if (t >= P[1].next_try) codex_fetch();
     else if (t >= P[2].next_try) agy_fetch();
@@ -404,6 +405,9 @@ static gboolean tick(gpointer u) {
   redraw();   /* countdowns are minute-granular */
   return G_SOURCE_CONTINUE;
 }
+/* desktop became visible again: refresh whatever is due right away */
+void quota_wake(void) { if (active && !md_obscured) tick(NULL); }
+
 void quota_refresh_now(void) {
   gint64 t = mono_s();
   P[1].next_try = t; P[2].next_try = t + 1; P[1].fails = P[2].fails = 0;
@@ -579,7 +583,7 @@ static gboolean draw_pop(GtkWidget *w, cairo_t *cr, gpointer u) {
   y += 8;
   char when[48] = "never";
   if (p->updated) ago(p->updated, when, sizeof when);
-  const char *state = p->busy ? "refreshing" : p->status == ST_OK ? (stale(p) ? "stale" : (p->fails ? "retrying" : "connected"))
+  const char *state = p->busy ? "refreshing" : p->status == ST_OK ? (stale(p) ? "stale" : (p->fails ? "retrying" : (p->err[0] ? "cached" : "connected")))
                      : p->status == ST_ERROR ? "unavailable" : "waiting";
   g_snprintf(buf, sizeof buf, "updated %s  ·  %s", when, state);
   l = md_layout(cr, cfg.font_mono, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, buf);
@@ -595,7 +599,9 @@ static gboolean draw_pop(GtkWidget *w, cairo_t *cr, gpointer u) {
     y += th + 4;
   }
   if (pop_for == 0 && p->status == ST_OK) {
-    l = md_layout(cr, cfg.font_sans, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, "passive: updates while a Claude Code session is open");
+    l = md_layout(cr, cfg.font_sans, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, "Passive reading: refreshes while a Claude Code session is open.");
+    pango_layout_set_width(l, (POP_W - 28) * PANGO_SCALE);
+    pango_layout_set_wrap(l, PANGO_WRAP_WORD);
     md_set_rgb(cr, cfg.inactive, 1); cairo_move_to(cr, 14, y + 2); pango_cairo_show_layout(cr, l);
     md_text_size(l, &tw, &th); g_object_unref(l);
     y += th + 4;
@@ -711,3 +717,6 @@ void quota_init(void) {
   P[1].next_try = t + 4;    /* stagger first fetches */
   P[2].next_try = t + 40;
 }
+
+/* visual QA: show the detail popover for a column without a pointer (monodesk-ctl qa quota:N) */
+void quota_debug_pop(int i) { if (i < 0) hide_pop(); else { hover = i; show_pop(i); pinned = TRUE; gtk_widget_queue_draw(win); } }

@@ -40,7 +40,7 @@ protect_padding = 40      # extra breathing room in px
 [quota]
 enabled = true
 width = 264
-refresh_seconds = 240     # Codex and Antigravity; Claude updates passively from the status line
+refresh_seconds = 300     # Codex + Antigravity, only while the desktop is visible; Claude is passive
 stale_after_seconds = 1800
 window = "tightest"       # tightest | 5h | weekly
 antigravity_group = ""    # e.g. "Gemini" to show only that model group in the compact view

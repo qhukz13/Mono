@@ -45,6 +45,7 @@ static double opacity;
 static guint fade_src, hide_src, pos_src;
 static int hot = -1;              /* hovered control: 0 prev, 1 play, 2 next */
 static gint64 pos_us, pos_at;     /* last known position and when */
+static gint64 last_raw = -1; static int pos_stuck;   /* some players never update Position */
 
 /* shared with capture thread */
 static GMutex mx;
@@ -54,14 +55,17 @@ static gboolean silent = TRUE;
 static volatile gint stop_flag;
 static volatile gint idle_pending;
 static GThread *cap_thread;
-static int nbars_thread;
+static int nbars_thread, fps_thread;
 
 GtkWidget *music_window(void) { return win; }
 
 /* ------------------------------------------------------------------ FFT (iterative radix-2) */
-static float complex twiddle[NFFT / 2];
+/* Real-input FFT of NFFT samples via one complex FFT of NFFT/2 points + split (halves the work). */
+#define NH (NFFT / 2)
+static float complex twiddle[NH / 2], split_w[NH];
 static void fft_init(void) {
-  for (int i = 0; i < NFFT / 2; i++) twiddle[i] = cosf(-2 * (float)M_PI * i / NFFT) + I * sinf(-2 * (float)M_PI * i / NFFT);
+  for (int i = 0; i < NH / 2; i++) twiddle[i] = cosf(-2 * (float)M_PI * i / NH) + I * sinf(-2 * (float)M_PI * i / NH);
+  for (int k = 0; k < NH; k++) split_w[k] = cosf(-2 * (float)M_PI * k / NFFT) + I * sinf(-2 * (float)M_PI * k / NFFT);
 }
 static void fft(float complex *a, int n) {
   for (int i = 1, j = 0; i < n; i++) {
@@ -85,9 +89,9 @@ static double sens_saved = 4.0;
 
 static gpointer capture(gpointer u) {
   (void)u;
-  int nb = nbars_thread, hop = RATE / cfg.fps;
+  int nb = nbars_thread, hop = RATE / fps_thread;
   float *ring = g_new0(float, NFFT), *hopbuf = g_new0(float, hop), win_fn[NFFT];
-  float complex *buf = g_new(float complex, NFFT);
+  float complex *buf = g_new(float complex, NH);
   float prev[MAXBARS] = {0}, fall[MAXBARS] = {0}, mem[MAXBARS] = {0};
   int lo[MAXBARS], hi[MAXBARS];
   float weight[MAXBARS];
@@ -117,20 +121,30 @@ static gpointer capture(gpointer u) {
       md_log("audio: read failed (%d), reconnecting", err);
       p_free(s); s = NULL; g_usleep(300000); continue;
     }
-    memmove(ring, ring + hop, (NFFT - hop) * sizeof(float));
-    memcpy(ring + NFFT - hop, hopbuf, hop * sizeof(float));
+    if (hop < NFFT) {
+      memmove(ring, ring + hop, (NFFT - hop) * sizeof(float));
+      memcpy(ring + NFFT - hop, hopbuf, hop * sizeof(float));
+    } else {   /* low FPS: one read is longer than the FFT window, keep its newest NFFT samples */
+      memcpy(ring, hopbuf + (hop - NFFT), NFFT * sizeof(float));
+    }
     double energy = 0;
     for (int i = 0; i < hop; i++) energy += hopbuf[i] * hopbuf[i];
     if (energy / hop < 1e-9) quiet_frames++; else quiet_frames = 0;
-    gboolean is_silent = quiet_frames > cfg.fps;   /* ~1 s of digital silence */
+    gboolean is_silent = quiet_frames > fps_thread;   /* ~1 s of digital silence */
     float out[MAXBARS];
     if (!is_silent) {
-      for (int i = 0; i < NFFT; i++) buf[i] = ring[i] * win_fn[i];
-      fft(buf, NFFT);
+      for (int i = 0; i < NH; i++) buf[i] = ring[2 * i] * win_fn[2 * i] + I * (ring[2 * i + 1] * win_fn[2 * i + 1]);
+      fft(buf, NH);
+      /* split: X[k] = (Z[k] + conj Z[N/2-k])/2 + W^k (Z[k] - conj Z[N/2-k])/(2i), k < N/2 */
+      static float complex spec[NH];
+      for (int k = 0; k < NH; k++) {
+        float complex zk = buf[k], zc = conjf(buf[(NH - k) & (NH - 1)]);
+        spec[k] = 0.5f * (zk + zc) - 0.5f * I * split_w[k] * (zk - zc);
+      }
       float peak = 0;
       for (int b = 0; b < nb; b++) {
         float m = 0;
-        for (int k = lo[b]; k < hi[b] && k < NFFT / 2; k++) { float re = crealf(buf[k]), im = cimagf(buf[k]), a = re * re + im * im; if (a > m) m = a; }
+        for (int k = lo[b]; k < hi[b] && k < NH; k++) { float re = crealf(spec[k]), im = cimagf(spec[k]), a = re * re + im * im; if (a > m) m = a; }
         float v = sqrtf(sqrtf(m)) * weight[b] * (float)(sens * cfg.gain) * 0.035f;
         /* integral smoothing (CAVA "noise reduction") */
         v = mem[b] * 0.55f + v * 0.45f; mem[b] = v;
@@ -144,7 +158,7 @@ static gpointer capture(gpointer u) {
       }
       /* auto-sensitivity: keep the loudest bar around 0.75-0.9 of the height */
       if (peak > 0.92f) sens *= 0.96; else if (peak < 0.70f && peak > 1e-4f) sens *= 1.025;
-      sens = CLAMP(sens, 0.02, 40.0);
+      sens = CLAMP(sens, 0.02, 2000.0);   /* monitor is post-volume: quiet output needs a lot of gain */
       /* gentle neighbour smoothing for a restrained silhouette */
       float tmp[MAXBARS];
       for (int b = 0; b < nb; b++) {
@@ -183,6 +197,7 @@ static void capture_start(void) {
   if (cap_thread || !audio_lib()) return;
   g_atomic_int_set(&stop_flag, 0);
   nbars_thread = cfg.bars;
+  fps_thread = cfg.fps;
   cap_thread = g_thread_new("monodesk-audio", capture, NULL);
   md_log("audio capture started");
 }
@@ -291,7 +306,7 @@ static gboolean draw(GtkWidget *w, cairo_t *cr, gpointer u) {
   if (hovered) {
     double py = base + 5;
     md_set_rgb(cr, cfg.active, 1); cairo_rectangle(cr, 0, py, W, 1); cairo_fill(cr);
-    if (cur->length > 0) {
+    if (cur->length > 0 && pos_stuck < 1) {   /* hide progress if the player reports a frozen position */
       double f = (double)cur_pos() / cur->length;
       md_set_rgb(cr, cfg.support, 1); cairo_rectangle(cr, 0, py, W * CLAMP(f, 0, 1), 1); cairo_fill(cr);
     }
@@ -462,7 +477,12 @@ static void pos_done(GObject *src, GAsyncResult *res, gpointer u) {
   GVariant *r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, NULL);
   if (!r) return;
   GVariant *v; g_variant_get(r, "(v)", &v);
-  if (g_variant_is_of_type(v, G_VARIANT_TYPE_INT64)) { pos_us = g_variant_get_int64(v); pos_at = g_get_monotonic_time(); }
+  if (g_variant_is_of_type(v, G_VARIANT_TYPE_INT64)) {
+    gint64 raw = g_variant_get_int64(v);
+    if (cur && !strcmp(cur->status, "Playing")) pos_stuck = raw == last_raw ? pos_stuck + 1 : 0;
+    last_raw = raw;
+    pos_us = raw; pos_at = g_get_monotonic_time();
+  }
   g_variant_unref(v); g_variant_unref(r);
   if (win) gtk_widget_queue_draw(win);
 }
@@ -531,7 +551,7 @@ void music_layout(void) {
   GdkRectangle p = md_protected();
   if (y < p.y + p.height) md_log("music widget overlaps protected artwork area (y=%d < %d)", y, p.y + p.height);
   gtk_window_move(GTK_WINDOW(win), s.x + (s.width - W) / 2, y);
-  if (cap_thread && nbars_thread != cfg.bars) { capture_stop(); update_state(); }
+  if (cap_thread && (nbars_thread != cfg.bars || fps_thread != cfg.fps)) { capture_stop(); update_state(); }
 }
 
 void music_set_active(gboolean on) {
@@ -561,3 +581,6 @@ void music_init(void) {
   g_dbus_connection_call(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames",
                          NULL, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 2000, NULL, list_done, NULL);
 }
+
+/* visual QA: force the hover state (monodesk-ctl qa music) */
+void music_debug_hover(gboolean on) { hovered = on; hot = on ? 1 : -1; if (on) pos_tick(NULL); if (win) gtk_widget_queue_draw(win); }

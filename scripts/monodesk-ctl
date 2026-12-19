@@ -4,6 +4,7 @@ act="$1"; shift
 case "$act" in
   notes|clipboard|focus|reload|refresh|quit) param='[]' ;;
   snapshot) param="[<'${1:-/tmp/monodesk-snapshot.png}'>]" ;;
+  qa) param="[<'${1:-off}'>]" ;;   # visual QA states: quota:0..2 | music | off
   *) echo "usage: monodesk-ctl notes|clipboard|focus|reload|refresh|quit|snapshot [file]" >&2; exit 2 ;;
 esac
 exec gdbus call --session --dest dev.monodesk.Desktop --object-path /dev/monodesk/Desktop \

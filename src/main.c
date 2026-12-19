@@ -129,7 +129,7 @@ void md_config_load(void) {
 
   cfg.quota_on = gb("quota.enabled", TRUE);
   cfg.quota_w = gd("quota.width", 264);
-  cfg.quota_refresh_s = MAX(60, gd("quota.refresh_seconds", 240));
+  cfg.quota_refresh_s = MAX(60, gd("quota.refresh_seconds", 300));
   gstr(cfg.quota_window, sizeof cfg.quota_window, "quota.window", "tightest");
   gstr(cfg.agy_group, sizeof cfg.agy_group, "quota.antigravity_group", "");
   gstr(cfg.terminal, sizeof cfg.terminal, "quota.terminal", "kitty --directory ~");
@@ -261,6 +261,7 @@ static void apply_activity(void) {
   quota_set_active(!md_focus_mode && cfg.quota_on);
   notes_set_active(!md_focus_mode && cfg.notes_on);
   music_set_active(active && cfg.music_on);
+  if (active && cfg.quota_on) quota_wake();
 }
 
 static void set_obscured(void) {
@@ -359,7 +360,8 @@ static gboolean do_reload(gpointer u) {
 }
 static void on_config_changed(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent ev, gpointer u) {
   (void)m; (void)f; (void)o; (void)u;
-  if (ev == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT || ev == G_FILE_MONITOR_EVENT_CREATED)
+  if (ev == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT || ev == G_FILE_MONITOR_EVENT_CREATED ||
+      ev == G_FILE_MONITOR_EVENT_RENAMED || ev == G_FILE_MONITOR_EVENT_MOVED_IN)   /* editors save by rename */
     if (!reload_src) reload_src = g_timeout_add(300, do_reload, NULL);
 }
 static gboolean on_sighup(gpointer u) { (void)u; do_reload(NULL); return G_SOURCE_CONTINUE; }
@@ -403,6 +405,13 @@ static void act_snapshot(GSimpleAction *a, GVariant *p, gpointer u) {
 }
 
 static void act_clip(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; clip_toggle(); }
+static void act_qa(GSimpleAction *a, GVariant *p, gpointer u) {
+  (void)a; (void)u;
+  const char *s = g_variant_get_string(p, NULL);
+  if (g_str_has_prefix(s, "quota:")) quota_debug_pop(atoi(s + 6));
+  else if (!strcmp(s, "music")) music_debug_hover(TRUE);
+  else { quota_debug_pop(-1); music_debug_hover(FALSE); }
+}
 static void act_notes(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (cfg.notes_on) notes_toggle_popup(); }
 static void act_focus(GSimpleAction *a, GVariant *p, gpointer u) {
   (void)a; (void)p; (void)u;
@@ -441,7 +450,7 @@ static void activate(GtkApplication *app, gpointer u) {
   relayout();
 
   GFile *f = g_file_new_for_path(config_path);
-  config_mon = g_file_monitor_file(f, G_FILE_MONITOR_NONE, NULL, NULL);
+  config_mon = g_file_monitor_file(f, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
   if (config_mon) g_signal_connect(config_mon, "changed", G_CALLBACK(on_config_changed), NULL);
   g_object_unref(f);
 
@@ -473,7 +482,7 @@ int main(int argc, char **argv) {
   static const GActionEntry acts[] = {
     {"notes", act_notes, NULL, NULL, NULL, {0}}, {"clipboard", act_clip, NULL, NULL, NULL, {0}}, {"focus", act_focus, NULL, NULL, NULL, {0}},
     {"reload", act_reload, NULL, NULL, NULL, {0}}, {"refresh", act_refresh, NULL, NULL, NULL, {0}},
-    {"snapshot", act_snapshot, "s", NULL, NULL, {0}}, {"quit", act_quit, NULL, NULL, NULL, {0}},
+    {"snapshot", act_snapshot, "s", NULL, NULL, {0}}, {"qa", act_qa, "s", NULL, NULL, {0}}, {"quit", act_quit, NULL, NULL, NULL, {0}},
   };
   g_action_map_add_action_entries(G_ACTION_MAP(md_app), acts, G_N_ELEMENTS(acts), NULL);
   g_signal_connect(md_app, "activate", G_CALLBACK(activate), NULL);
