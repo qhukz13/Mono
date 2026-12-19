@@ -12,22 +12,10 @@
 #include <string.h>
 #include <math.h>
 
-#define MAXW 8
-typedef struct { char label[40]; char group[40]; double remaining; gint64 resets_at; int minutes; } QWin;
-
-enum { ST_NEVER, ST_OK, ST_ERROR };
-typedef struct {
-  const char *id, *name, *logo;
-  QWin win[MAXW]; int nwin;
-  gint64 updated;         /* unix s of last successful reading */
-  int status;
-  char err[200];
-  char account[64];
-  int fails;
-  gint64 next_try;        /* monotonic s */
-  gboolean busy;
-  cairo_surface_t *mask;
-} Provider;
+#define MAXW MD_MAXW
+typedef MdQWin QWin;
+typedef MdProvider Provider;
+enum { ST_NEVER = QST_NEVER, ST_OK = QST_OK, ST_ERROR = QST_ERROR };
 
 static Provider P[3] = {
   {.id = "claude", .name = "Claude Code", .logo = "claude"},
@@ -35,20 +23,16 @@ static Provider P[3] = {
   {.id = "agy", .name = "Google Antigravity", .logo = "antigravity"},
 };
 
-static GtkWidget *win, *pop;
-static int W, H = 74;
-static int hover = -1, pop_for = -1;
-static gboolean pinned, active;
-static guint tick_src, hover_src;
+static gboolean active;
+static guint tick_src;
 static GFileMonitor *claude_mon;
-
-GtkWidget *quota_window(void) { return win; }
+void (*quota_changed_cb)(void);
 
 /* ------------------------------------------------------------------ helpers */
 static gint64 now_s(void) { return g_get_real_time() / G_USEC_PER_SEC; }
 static gint64 mono_s(void) { return g_get_monotonic_time() / G_USEC_PER_SEC; }
 
-static void fmt_left(gint64 secs, char *buf, size_t n) {
+static G_GNUC_UNUSED void fmt_left_q(gint64 secs, char *buf, size_t n) {
   if (secs <= 0) { g_strlcpy(buf, "now", n); return; }
   gint64 m = (secs + 59) / 60, h = m / 60, d = h / 24;
   if (d >= 1) g_snprintf(buf, n, "%" G_GINT64_FORMAT "d %02" G_GINT64_FORMAT "h", d, h % 24);
@@ -155,7 +139,7 @@ static void cache_load(void) {
 }
 
 /* ------------------------------------------------------------------ result handling */
-static void redraw(void) { if (win) gtk_widget_queue_draw(win); if (pop && gtk_widget_get_visible(pop)) gtk_widget_queue_draw(pop); }
+static void redraw(void) { if (quota_changed_cb) quota_changed_cb(); }
 
 static void finish(Provider *p, gboolean ok, const char *err) {
   p->busy = FALSE;
@@ -415,308 +399,46 @@ void quota_refresh_now(void) {
   tick(NULL);
 }
 
-/* ------------------------------------------------------------------ drawing */
-static void draw_bar(cairo_t *cr, double x, double y, double w, double rem, MdRGB on) {
-  /* segmented, dither-like indicator: 3px cells, 1px gaps, 2px high */
-  int cells = (int)((w + 1) / 4);
-  int lit = rem < 0 ? 0 : (int)lround(rem / 100.0 * cells);
-  for (int i = 0; i < cells; i++) {
-    if (i < lit) md_set_rgb(cr, on, 0.95); else md_set_rgb(cr, cfg.active, 1);
-    cairo_rectangle(cr, x + i * 4, y, 3, 2);
-    cairo_fill(cr);
-  }
-}
-
-static gboolean draw_widget(GtkWidget *w, cairo_t *cr, gpointer u) {
-  (void)w; (void)u;
-  cairo_save(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-  cairo_set_source_rgba(cr, 0, 0, 0, 0);
-  cairo_paint(cr);
-  cairo_restore(cr);
-  double cw = W / 3.0;
-  for (int i = 0; i < 3; i++) {
-    Provider *p = &P[i];
-    double cx = cw * i + cw / 2;
-    gboolean hv = hover == i;
-    /* logo */
-    if (!p->mask) p->mask = md_logo_mask(p->logo, 15);
-    if (p->mask) {
-      md_set_rgb(cr, hv ? cfg.emph : cfg.icon, 1);
-      cairo_mask_surface(cr, p->mask, cx - 7.5, 2);
-    }
-    const QWin *q = primary(p);
-    gboolean st = stale(p);
-    char buf[64];
-    /* value */
-    PangoLayout *l;
-    int tw, th;
-    if (q) {
-      gboolean low = q->remaining <= 15;
-      g_snprintf(buf, sizeof buf, "%d", (int)floor(q->remaining + 0.5));
-      l = md_layout(cr, cfg.font_mono, cfg.fs_value, low ? PANGO_WEIGHT_SEMIBOLD : PANGO_WEIGHT_MEDIUM, buf);
-      md_text_size(l, &tw, &th);
-      PangoLayout *pl = md_layout(cr, cfg.font_mono, cfg.fs_small, PANGO_WEIGHT_NORMAL, "%");
-      int pw, ph; md_text_size(pl, &pw, &ph);
-      double x0 = cx - (tw + pw + 1) / 2.0;
-      md_set_rgb(cr, st ? cfg.secondary : (low ? cfg.emph : cfg.text), 1);
-      cairo_move_to(cr, x0, 24); pango_cairo_show_layout(cr, l);
-      PangoLayoutIter *it = pango_layout_get_iter(l);
-      int base = pango_layout_iter_get_baseline(it) / PANGO_SCALE; pango_layout_iter_free(it);
-      it = pango_layout_get_iter(pl);
-      int pbase = pango_layout_iter_get_baseline(it) / PANGO_SCALE; pango_layout_iter_free(it);
-      md_set_rgb(cr, cfg.secondary, 1);
-      cairo_move_to(cr, x0 + tw + 1, 24 + base - pbase); pango_cairo_show_layout(cr, pl);
-      g_object_unref(pl); g_object_unref(l);
-    } else {
-      l = md_layout(cr, cfg.font_mono, cfg.fs_value, PANGO_WEIGHT_NORMAL, "—");
-      md_text_size(l, &tw, &th);
-      md_set_rgb(cr, cfg.inactive, 1);
-      cairo_move_to(cr, cx - tw / 2.0, 24); pango_cairo_show_layout(cr, l);
-      g_object_unref(l);
-    }
-    /* indicator */
-    double bw = 56;
-    draw_bar(cr, cx - bw / 2, 48, bw, q ? q->remaining : -1, st ? cfg.secondary : cfg.icon);
-    /* countdown */
-    if (q && q->resets_at > 0) {
-      char left[32]; fmt_left(q->resets_at - now_s(), left, sizeof left);
-      g_snprintf(buf, sizeof buf, "%s%s%s", short_label(q), *short_label(q) ? " · " : "", left);
-    } else if (q) g_strlcpy(buf, short_label(q), sizeof buf);
-    else g_strlcpy(buf, p->busy ? "…" : "", sizeof buf);
-    l = md_layout(cr, cfg.font_mono, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, buf);
-    md_text_size(l, &tw, &th);
-    md_set_rgb(cr, cfg.secondary, 1);
-    cairo_move_to(cr, cx - tw / 2.0, 56); pango_cairo_show_layout(cr, l);
-    g_object_unref(l);
-    if (st) {  /* staleness marker: tiny hollow square after the logo */
-      md_set_rgb(cr, cfg.secondary, 1);
-      cairo_set_line_width(cr, 1);
-      cairo_rectangle(cr, cx + 11.5, 3.5, 3, 3);
-      cairo_stroke(cr);
-    }
-  }
-  return TRUE;
-}
-
-/* ------------------------------------------------------------------ popover */
-static int pop_h = 120;
-static const int POP_W = 252;
-
-static void ago(gint64 t, char *b, size_t n) {
-  gint64 d = now_s() - t;
-  if (d < 60) g_strlcpy(b, "just now", n);
-  else if (d < 3600) g_snprintf(b, n, "%" G_GINT64_FORMAT "m ago", d / 60);
-  else if (d < 86400) g_snprintf(b, n, "%" G_GINT64_FORMAT "h %02" G_GINT64_FORMAT "m ago", d / 3600, (d % 3600) / 60);
-  else g_snprintf(b, n, "%" G_GINT64_FORMAT "d ago", d / 86400);
-}
-
-static gboolean draw_pop(GtkWidget *w, cairo_t *cr, gpointer u) {
-  (void)w; (void)u;
-  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-  cairo_set_source_rgba(cr, 0, 0, 0, 0); cairo_paint(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-  if (pop_for < 0) return TRUE;
-  Provider *p = &P[pop_for];
-  /* surface */
-  md_set_rgb(cr, cfg.bg, 0.97);
-  cairo_rectangle(cr, 0.5, 0.5, POP_W - 1, pop_h - 1);
-  cairo_fill_preserve(cr);
-  md_set_rgb(cr, cfg.border, 1); cairo_set_line_width(cr, 1); cairo_stroke(cr);
-  int y = 12, tw, th;
-  char buf[160];
-  PangoLayout *l = md_layout(cr, cfg.font_sans, cfg.fs_title, PANGO_WEIGHT_MEDIUM, p->name);
-  md_set_rgb(cr, cfg.text, 1); cairo_move_to(cr, 14, y); pango_cairo_show_layout(cr, l);
-  md_text_size(l, &tw, &th); g_object_unref(l);
-  if (p->account[0]) {
-    l = md_layout(cr, cfg.font_sans, cfg.fs_small, PANGO_WEIGHT_NORMAL, p->account);
-    int aw, ah; md_text_size(l, &aw, &ah);
-    md_set_rgb(cr, cfg.secondary, 1); cairo_move_to(cr, POP_W - 14 - aw, y + th - ah - 1); pango_cairo_show_layout(cr, l);
-    g_object_unref(l);
-  }
-  y += th + 10;
-  md_set_rgb(cr, cfg.active, 1); cairo_rectangle(cr, 14, y, POP_W - 28, 1); cairo_fill(cr);
-  y += 10;
-  const char *lastgroup = "";
-  for (int i = 0; i < p->nwin; i++) {
-    QWin *q = &p->win[i];
-    if (q->group[0] && strcmp(q->group, lastgroup)) {
-      lastgroup = q->group;
-      l = md_layout(cr, cfg.font_sans, cfg.fs_small - 0.5, PANGO_WEIGHT_MEDIUM, q->group);
-      md_set_rgb(cr, cfg.inactive, 1); cairo_move_to(cr, 14, y); pango_cairo_show_layout(cr, l);
-      md_text_size(l, &tw, &th); g_object_unref(l);
-      y += th + 4;
-    }
-    l = md_layout(cr, cfg.font_sans, cfg.fs_body, PANGO_WEIGHT_NORMAL, q->label);
-    md_set_rgb(cr, cfg.support, 1); cairo_move_to(cr, 14, y); pango_cairo_show_layout(cr, l);
-    md_text_size(l, &tw, &th); g_object_unref(l);
-    gboolean v = win_valid(q);
-    if (v) g_snprintf(buf, sizeof buf, "%d%% left", (int)floor(q->remaining + 0.5));
-    else g_strlcpy(buf, q->remaining < 0 ? "unknown" : "reset passed", sizeof buf);
-    l = md_layout(cr, cfg.font_mono, cfg.fs_body - 0.5, PANGO_WEIGHT_MEDIUM, buf);
-    int vw, vh; md_text_size(l, &vw, &vh);
-    md_set_rgb(cr, v ? cfg.text : cfg.inactive, 1); cairo_move_to(cr, POP_W - 14 - vw, y + (th - vh) / 2); pango_cairo_show_layout(cr, l);
-    g_object_unref(l);
-    y += th + 4;
-    draw_bar(cr, 14, y, POP_W - 28, v ? q->remaining : -1, cfg.icon);
-    y += 6;
-    if (q->resets_at > 0) {
-      char left[32]; fmt_left(q->resets_at - now_s(), left, sizeof left);
-      GDateTime *dt = g_date_time_new_from_unix_local(q->resets_at);
-      char *at = g_date_time_format(dt, q->resets_at - now_s() > 86400 ? "%a %H:%M" : "%H:%M");
-      g_snprintf(buf, sizeof buf, "resets in %s · %s", left, at);
-      g_free(at); g_date_time_unref(dt);
-      l = md_layout(cr, cfg.font_mono, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, buf);
-      md_set_rgb(cr, cfg.secondary, 1); cairo_move_to(cr, 14, y); pango_cairo_show_layout(cr, l);
-      md_text_size(l, &tw, &th); g_object_unref(l);
-      y += th;
-    }
-    y += 9;
-  }
-  if (!p->nwin) {
-    l = md_layout(cr, cfg.font_sans, cfg.fs_body, PANGO_WEIGHT_NORMAL, "No quota information available.");
-    md_set_rgb(cr, cfg.support, 1); cairo_move_to(cr, 14, y); pango_cairo_show_layout(cr, l);
-    md_text_size(l, &tw, &th); g_object_unref(l);
-    y += th + 9;
-  }
-  md_set_rgb(cr, cfg.active, 1); cairo_rectangle(cr, 14, y, POP_W - 28, 1); cairo_fill(cr);
-  y += 8;
-  char when[48] = "never";
-  if (p->updated) ago(p->updated, when, sizeof when);
-  const char *state = p->busy ? "refreshing" : p->status == ST_OK ? (stale(p) ? "stale" : (p->fails ? "retrying" : (p->err[0] ? "cached" : "connected")))
-                     : p->status == ST_ERROR ? "unavailable" : "waiting";
-  g_snprintf(buf, sizeof buf, "updated %s  ·  %s", when, state);
-  l = md_layout(cr, cfg.font_mono, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, buf);
-  md_set_rgb(cr, cfg.secondary, 1); cairo_move_to(cr, 14, y); pango_cairo_show_layout(cr, l);
-  md_text_size(l, &tw, &th); g_object_unref(l);
-  y += th + 2;
-  if (p->err[0]) {
-    l = md_layout(cr, cfg.font_sans, cfg.fs_small, PANGO_WEIGHT_NORMAL, p->err);
-    pango_layout_set_width(l, (POP_W - 28) * PANGO_SCALE);
-    pango_layout_set_wrap(l, PANGO_WRAP_WORD_CHAR);
-    md_set_rgb(cr, cfg.support, 1); cairo_move_to(cr, 14, y + 2); pango_cairo_show_layout(cr, l);
-    md_text_size(l, &tw, &th); g_object_unref(l);
-    y += th + 4;
-  }
-  if (pop_for == 0 && p->status == ST_OK) {
-    l = md_layout(cr, cfg.font_sans, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, "Passive reading: refreshes while a Claude Code session is open.");
-    pango_layout_set_width(l, (POP_W - 28) * PANGO_SCALE);
-    pango_layout_set_wrap(l, PANGO_WRAP_WORD);
-    md_set_rgb(cr, cfg.inactive, 1); cairo_move_to(cr, 14, y + 2); pango_cairo_show_layout(cr, l);
-    md_text_size(l, &tw, &th); g_object_unref(l);
-    y += th + 4;
-  }
-  y += 10;
-  if (y != pop_h) { pop_h = y; gtk_widget_set_size_request(pop, POP_W, pop_h); gtk_window_resize(GTK_WINDOW(pop), POP_W, pop_h); }
-  return TRUE;
-}
-
-static void show_pop(int i) {
-  if (!pop) {
-    pop = gtk_window_new(GTK_WINDOW_POPUP);
-    gtk_widget_set_name(pop, "monodesk-quota-detail");
-    GdkVisual *v = gdk_screen_get_rgba_visual(gtk_widget_get_screen(pop));
-    if (v) gtk_widget_set_visual(pop, v);
-    gtk_widget_set_app_paintable(pop, TRUE);
-    gtk_window_set_type_hint(GTK_WINDOW(pop), GDK_WINDOW_TYPE_HINT_TOOLTIP);
-    g_signal_connect(pop, "draw", G_CALLBACK(draw_pop), NULL);
-  }
-  pop_for = i;
-  int x, y;
-  gtk_window_get_position(GTK_WINDOW(win), &x, &y);
-  gtk_window_move(GTK_WINDOW(pop), x + (int)(W / 3.0 * i + W / 6.0 - POP_W / 2.0) < x ? x : x + (int)(W / 3.0 * i + W / 6.0 - POP_W / 2.0), y + H + 6);
-  gtk_widget_set_size_request(pop, POP_W, pop_h);
-  gtk_widget_show(pop);
-  gtk_widget_queue_draw(pop);
-}
-static void hide_pop(void) { if (pop) gtk_widget_hide(pop); pop_for = -1; pinned = FALSE; }
-
-static gboolean hover_timeout(gpointer u) { (void)u; hover_src = 0; if (hover >= 0 && !pinned) show_pop(hover); return G_SOURCE_REMOVE; }
-
-static int col_at(double x) { int c = (int)(x / (W / 3.0)); return CLAMP(c, 0, 2); }
-
-static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer u) {
-  (void)w; (void)u;
-  int c = col_at(e->x);
-  if (c != hover) {
-    hover = c;
-    gtk_widget_queue_draw(win);
-    if (!pinned) {
-      if (pop && gtk_widget_get_visible(pop)) show_pop(c);
-      if (hover_src) g_source_remove(hover_src);
-      hover_src = g_timeout_add(550, hover_timeout, NULL);
-    }
-  }
-  return FALSE;
-}
-static gboolean on_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u) {
-  (void)w; (void)e; (void)u;
-  hover = -1;
-  if (hover_src) { g_source_remove(hover_src); hover_src = 0; }
-  if (!pinned) hide_pop();
-  gtk_widget_queue_draw(win);
-  return FALSE;
-}
-static gboolean on_press(GtkWidget *w, GdkEventButton *e, gpointer u) {
-  (void)w; (void)u;
-  if (e->type != GDK_BUTTON_PRESS) return FALSE;
-  int c = col_at(e->x);
-  if (e->button == 1) {
-    hide_pop();
-    md_spawn_in_terminal(c == 0 ? cfg.cmd_claude : c == 1 ? cfg.cmd_codex : cfg.cmd_agy);
-  } else if (e->button == 3) {
-    if (pinned && pop_for == c) hide_pop();
-    else { show_pop(c); pinned = TRUE; }
-  } else if (e->button == 2) {
-    quota_refresh_now();
-  }
-  return TRUE;
+/* ------------------------------------------------------------------ public model (drawn by board.c, module 01) */
+const MdProvider *quota_provider(int i) { return &P[CLAMP(i, 0, 2)]; }
+const MdQWin *quota_primary(int i) { return primary(&P[CLAMP(i, 0, 2)]); }
+gboolean quota_stale(int i) { return stale(&P[CLAMP(i, 0, 2)]); }
+const char *quota_short_label(const MdQWin *w) { return short_label(w); }
+const char *quota_state(int i) {
+  const Provider *p = &P[CLAMP(i, 0, 2)];
+  return p->busy ? "refreshing" : p->status == ST_OK ? (stale(p) ? "stale" : (p->fails ? "retrying" : (p->err[0] ? "cached" : "connected")))
+       : p->status == ST_ERROR ? "unavailable" : "waiting";
 }
 
 /* ------------------------------------------------------------------ lifecycle */
-void quota_layout(void) {
-  GdkRectangle s = md_screen();
-  W = MIN(cfg.quota_w, MAX(180, md_protected().x - s.x - 2 * cfg.margin_x));
-  gtk_widget_set_size_request(win, W, H);
-  gtk_window_resize(GTK_WINDOW(win), W, H);
-  gtk_window_move(GTK_WINDOW(win), s.x + cfg.margin_x, s.y + cfg.panel_height + cfg.margin_top);
-  if (P[0].mask) { cairo_surface_destroy(P[0].mask); P[0].mask = NULL; }
-  for (int i = 1; i < 3; i++) if (P[i].mask) { cairo_surface_destroy(P[i].mask); P[i].mask = NULL; }
+static void watch_claude(void) {
+  static char watched[512];
+  if (claude_mon && !strcmp(watched, cfg.claude_capture)) return;
   if (claude_mon) { g_object_unref(claude_mon); claude_mon = NULL; }
+  g_strlcpy(watched, cfg.claude_capture, sizeof watched);
   GFile *f = g_file_new_for_path(cfg.claude_capture);
   claude_mon = g_file_monitor_file(f, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
   if (claude_mon) g_signal_connect(claude_mon, "changed", G_CALLBACK(on_claude_file), NULL);
   g_object_unref(f);
-  claude_read();
-  gtk_widget_queue_draw(win);
 }
 
+/* active = module 01 visible: external quota commands only run then; the Claude capture is passive */
 void quota_set_active(gboolean on) {
+  watch_claude();
   if (on == active) return;
   active = on;
   if (on) {
-    gtk_widget_show(win);
     if (!tick_src) tick_src = g_timeout_add_seconds(30, tick, NULL);
+    claude_read();
     tick(NULL);
-  } else {
-    hide_pop();
-    gtk_widget_hide(win);
-    if (tick_src) { g_source_remove(tick_src); tick_src = 0; }
-  }
+  } else if (tick_src) { g_source_remove(tick_src); tick_src = 0; }
 }
 
 void quota_init(void) {
-  win = md_desktop_window("monodesk-quota", FALSE);
-  gtk_widget_add_events(win, GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_BUTTON_PRESS_MASK);
-  g_signal_connect(win, "draw", G_CALLBACK(draw_widget), NULL);
-  g_signal_connect(win, "motion-notify-event", G_CALLBACK(on_motion), NULL);
-  g_signal_connect(win, "leave-notify-event", G_CALLBACK(on_leave), NULL);
-  g_signal_connect(win, "button-press-event", G_CALLBACK(on_press), NULL);
   cache_load();
   gint64 t = mono_s();
   P[1].next_try = t + 4;    /* stagger first fetches */
   P[2].next_try = t + 40;
+  watch_claude();
+  claude_read();
 }
-
-/* visual QA: show the detail popover for a column without a pointer (monodesk-ctl qa quota:N) */
-void quota_debug_pop(int i) { if (i < 0) hide_pop(); else { hover = i; show_pop(i); pinned = TRUE; gtk_widget_queue_draw(win); } }

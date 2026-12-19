@@ -1,5 +1,6 @@
 /* monodesk — main: config, shared drawing helpers, window plumbing, visibility tracking, actions. */
 #include "md.h"
+#include "data.h"
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -116,6 +117,11 @@ void md_config_load(void) {
   cfg.fs_title = gd("fonts.title", 10.5);
   cfg.fs_value = gd("fonts.value", 12.0);
 
+  cfg.scale = CLAMP(gd("ui.scale", 1.0), 0.8, 1.5);
+  cfg.sec_pct = CLAMP((int)gd("ui.secondary_brightness", 118), 80, 160);
+  cfg.dim = (MdRGB){ MIN(1, cfg.inactive.r * cfg.sec_pct / 100), MIN(1, cfg.inactive.g * cfg.sec_pct / 100), MIN(1, cfg.inactive.b * cfg.sec_pct / 100) };
+  cfg.sec = (MdRGB){ MIN(1, cfg.secondary.r * cfg.sec_pct / 100), MIN(1, cfg.secondary.g * cfg.sec_pct / 100), MIN(1, cfg.secondary.b * cfg.sec_pct / 100) };
+
   cfg.margin_x = gd("layout.margin_x", 36);
   cfg.margin_top = gd("layout.margin_top", 28);
   cfg.margin_bottom = gd("layout.margin_bottom", 44);
@@ -139,6 +145,28 @@ void md_config_load(void) {
   gstr(cfg.claude_capture, sizeof cfg.claude_capture, "quota.claude_capture", "~/.cache/monodesk/claude-rate-limits.json");
   cfg.quota_stale_s = gd("quota.stale_after_seconds", 1800);
 
+  cfg.repos_on = gb("repos.enabled", TRUE);
+  cfg.commits_on = gb("commits.enabled", TRUE);
+  cfg.system_on = gb("system.enabled", TRUE);
+  gstr(cfg.repos_pinned, sizeof cfg.repos_pinned, "repos.pinned", "");
+  cfg.repos_rows = CLAMP((int)gd("repos.rows", 6), 1, 10);
+  cfg.repos_refresh_s = MAX(30, (int)gd("repos.refresh_seconds", 90));
+  gstr(cfg.editor, sizeof cfg.editor, "repos.editor", "zed");
+  gstr(cfg.file_manager, sizeof cfg.file_manager, "repos.file_manager", "xdg-open");
+  gstr(cfg.projects_dir, sizeof cfg.projects_dir, "commits.projects_dir", "~/Projects");
+  gstr(cfg.git_identities, sizeof cfg.git_identities, "commits.identities", "");
+  cfg.git_refresh_min = CLAMP((int)gd("commits.refresh_minutes", 20), 5, 240);
+  cfg.system_refresh_s = CLAMP((int)gd("system.refresh_seconds", 2), 1, 10);
+  cfg.notify_on = gb("agents.notifications", TRUE);
+  cfg.notify_done = gb("agents.notify_completed", TRUE);
+  cfg.notify_error = gb("agents.notify_error", TRUE);
+  cfg.notify_approval = gb("agents.notify_approval", TRUE);
+  cfg.notify_quota = gb("agents.notify_quota", TRUE);
+  cfg.panel_indicator = gb("agents.panel_indicator", TRUE);
+  cfg.panel_indicator_right = gd("agents.panel_indicator_right", 232);
+  cfg.focus_hide_music = gb("focus.hide_music", TRUE);
+  cfg.focus_dnd = gb("focus.do_not_disturb", FALSE);
+
   cfg.notes_on = gb("notes.enabled", TRUE);
   cfg.notes_w = gd("notes.width", 264);
   cfg.notes_h = gd("notes.max_height", 300);
@@ -156,6 +184,77 @@ void md_config_load(void) {
   cfg.hide_after_s = gd("music.hide_after_seconds", 6);
   cfg.gain = gd("music.gain", 1.0);
   gstr(cfg.preferred_player, sizeof cfg.preferred_player, "music.preferred_player", "auris");
+}
+
+const char *md_config_path(void) { return config_path; }
+char *md_expand(const char *p) {
+  if (p[0] == '~' && (p[1] == '/' || !p[1])) return g_build_filename(g_get_home_dir(), p + 1, NULL);
+  return g_strdup(p);
+}
+
+/* Set one key in monodesk.toml, keeping every other line and comment; atomic write. The file monitor then
+ * reloads the configuration, so changes apply live. */
+gboolean md_config_set(const char *section, const char *key, const char *value, gboolean quote) {
+  char *text = NULL;
+  g_file_get_contents(config_path, &text, NULL, NULL);
+  char **lines = g_strsplit(text ? text : "", "\n", -1);
+  g_free(text);
+  GString *out = g_string_new(NULL);
+  char cur[64] = "";
+  gboolean done = FALSE, in_sec = FALSE;
+  char *val = quote ? g_strdup_printf("\"%s\"", value) : g_strdup(value);
+  int n = g_strv_length(lines);
+  if (n && !*lines[n - 1]) n--;                 /* trailing newline */
+  for (int i = 0; i < n; i++) {
+    char *l = lines[i], *t = g_strstrip(g_strdup(l));
+    if (*t == '[') {
+      if (in_sec && !done) { g_string_append_printf(out, "%s = %s\n", key, val); done = TRUE; }
+      char *e = strchr(t, ']'); if (e) *e = 0;
+      g_strlcpy(cur, t + 1, sizeof cur);
+      in_sec = !strcmp(cur, section);
+    } else if (in_sec && !done && *t && *t != '#') {
+      char *eq = strchr(t, '=');
+      if (eq) {
+        *eq = 0;
+        if (!strcmp(g_strstrip(t), key)) {
+          char *cm = strstr(eq + 1, "  #");     /* keep a trailing comment */
+          g_string_append_printf(out, "%s = %s%s\n", key, val, cm && !quote ? cm : (cm && quote ? cm : ""));
+          done = TRUE; g_free(t); continue;
+        }
+      }
+    }
+    g_free(t);
+    g_string_append_printf(out, "%s\n", l);
+  }
+  if (!done) {
+    if (!in_sec) g_string_append_printf(out, "\n[%s]\n", section);
+    g_string_append_printf(out, "%s = %s\n", key, val);
+  }
+  g_strfreev(lines); g_free(val);
+  GError *e = NULL;
+  gboolean ok = g_file_set_contents_full(config_path, out->str, out->len, G_FILE_SET_CONTENTS_CONSISTENT, 0644, &e);
+  if (!ok) { md_log("config write failed: %s", e->message); g_error_free(e); }
+  g_string_free(out, TRUE);
+  return ok;
+}
+/* restore defaults: the installed default config replaces the file; the old one is kept as .bak.
+ * Notes, git identities and pinned repositories are carried over (they are personal, not "settings"). */
+gboolean md_config_reset(void) {
+  char *def = g_build_filename(g_get_user_data_dir(), "monodesk", "monodesk.default.toml", NULL), *text = NULL;
+  gboolean ok = g_file_get_contents(def, &text, NULL, NULL);
+  g_free(def);
+  if (!ok) return FALSE;
+  char *bak = g_strconcat(config_path, ".bak", NULL), *old = NULL;
+  if (g_file_get_contents(config_path, &old, NULL, NULL)) g_file_set_contents(bak, old, -1, NULL);
+  g_free(old); g_free(bak);
+  char pinned[2048], ids[512], notes[512];
+  g_strlcpy(pinned, gs("repos.pinned", ""), sizeof pinned);
+  g_strlcpy(ids, gs("commits.identities", ""), sizeof ids);
+  g_strlcpy(notes, gs("notes.path", "~/Notes/inbox.md"), sizeof notes);
+  ok = g_file_set_contents_full(config_path, text, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0644, NULL);
+  g_free(text);
+  if (ok) { md_config_set("repos", "pinned", pinned, TRUE); md_config_set("commits", "identities", ids, TRUE); md_config_set("notes", "path", notes, TRUE); }
+  return ok;
 }
 
 /* ---------------------------------------------------------------- drawing helpers */
@@ -235,6 +334,37 @@ void md_spawn_in_terminal(const char *cmd) {
   g_free(line);
 }
 
+void md_spawn_argv(const char *dir, const char *const *argv) {
+  GError *e = NULL;
+  if (!g_spawn_async(dir, (char **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, &e)) {
+    md_log("spawn %s failed: %s", argv[0], e->message); g_error_free(e);
+  }
+}
+void md_spawn_line(const char *line) {
+  int argc; char **argv = NULL; GError *e = NULL;
+  if (!g_shell_parse_argv(line, &argc, &argv, &e)) { md_log("bad command %s: %s", line, e->message); g_error_free(e); return; }
+  for (int i = 0; i < argc; i++) if (argv[i][0] == '~') { char *x = md_expand(argv[i]); g_free(argv[i]); argv[i] = x; }
+  md_spawn_argv(g_get_home_dir(), (const char *const *)argv);
+  g_strfreev(argv);
+}
+/* terminal in DIR, optionally running CMD interactively (normal launch mode; nothing is typed into it) */
+void md_spawn_in_dir(const char *dir, const char *cmd) {
+  int argc; char **argv = NULL;
+  if (!g_shell_parse_argv(cfg.terminal, &argc, &argv, NULL)) return;
+  GPtrArray *a = g_ptr_array_new_with_free_func(g_free);
+  for (int i = 0; i < argc; i++) {
+    if (!strcmp(argv[i], "~") || (i > 0 && !strcmp(argv[i - 1], "--directory"))) g_ptr_array_add(a, g_strdup(dir));
+    else g_ptr_array_add(a, g_strdup(argv[i]));
+  }
+  if (cmd && *cmd) {
+    int cc; char **cv = NULL;
+    if (g_shell_parse_argv(cmd, &cc, &cv, NULL)) { for (int i = 0; i < cc; i++) g_ptr_array_add(a, g_strdup(cv[i])); g_strfreev(cv); }
+  }
+  g_ptr_array_add(a, NULL);
+  md_spawn_argv(dir, (const char *const *)a->pdata);
+  g_ptr_array_free(a, TRUE); g_strfreev(argv);
+}
+
 /* ---------------------------------------------------------------- desktop windows */
 GtkWidget *md_desktop_window(const char *name, gboolean focusable) {
   GtkWidget *w = gtk_application_window_new(md_app);
@@ -260,9 +390,12 @@ static void apply_activity(void) {
   gboolean active = !md_focus_mode && !md_obscured;
   quota_set_active(!md_focus_mode && cfg.quota_on);
   notes_set_active(!md_focus_mode && cfg.notes_on);
-  music_set_active(active && cfg.music_on);
+  music_set_active(!md_obscured && cfg.music_on && !(md_focus_mode && cfg.focus_hide_music));
+  board_set_active(!md_focus_mode);
+  data_set_visible(active);
   if (active && cfg.quota_on) quota_wake();
 }
+void md_apply_activity(void) { apply_activity(); }
 
 static void set_obscured(void) {
   gboolean o = locked || covered;
@@ -342,7 +475,7 @@ static void on_saver(GDBusConnection *c, const char *s, const char *p, const cha
 
 /* ---------------------------------------------------------------- layout / reload */
 static void relayout(void) {
-  if (cfg.quota_on) quota_layout();
+  board_layout();
   if (cfg.notes_on) notes_layout();
   if (cfg.music_on) music_layout();
   apply_activity();
@@ -355,6 +488,7 @@ static gboolean do_reload(gpointer u) {
   notes_restyle();
   clip_restyle();
   relayout();
+  board_data_changed(DATA_REPOS | DATA_GIT | DATA_AGENTS | DATA_TELEM | DATA_QUOTA);
   md_log("config reloaded");
   return G_SOURCE_REMOVE;
 }
@@ -395,9 +529,10 @@ static void act_snapshot(GSimpleAction *a, GVariant *p, gpointer u) {
       g_object_unref(pb);
     }
   }
-  snap_window(cr, quota_window());
   snap_window(cr, notes_window());
   snap_window(cr, music_window());
+  board_snapshot(cr);
+  cc_snapshot(cr);
   cairo_destroy(cr);
   cairo_surface_write_to_png(surf, out);
   cairo_surface_destroy(surf);
@@ -408,17 +543,23 @@ static void act_clip(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void
 static void act_qa(GSimpleAction *a, GVariant *p, gpointer u) {
   (void)a; (void)u;
   const char *s = g_variant_get_string(p, NULL);
-  if (g_str_has_prefix(s, "quota:")) quota_debug_pop(atoi(s + 6));
-  else if (!strcmp(s, "music")) music_debug_hover(TRUE);
-  else { quota_debug_pop(-1); music_debug_hover(FALSE); }
+  if (!strcmp(s, "music")) music_debug_hover(TRUE);
+  else if (g_str_has_prefix(s, "cc")) cc_qa(s);
+  else { board_qa(s); if (!strcmp(s, "off")) { music_debug_hover(FALSE); cc_qa("off"); } }
 }
 static void act_notes(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (cfg.notes_on) notes_toggle_popup(); }
-static void act_focus(GSimpleAction *a, GVariant *p, gpointer u) {
-  (void)a; (void)p; (void)u;
+void md_toggle_focus(void) {
   md_focus_mode = !md_focus_mode;
   md_log("focus mode %s", md_focus_mode ? "on" : "off");
+  if (cfg.focus_dnd) {
+    const char *argv[] = {"xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb", "-s", md_focus_mode ? "true" : "false", NULL};
+    md_spawn_argv(NULL, argv);
+  }
+  if (md_focus_mode) board_close_overlays();
   apply_activity();
 }
+static void act_focus(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; md_toggle_focus(); }
+static void act_cc(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; cc_toggle(); }
 static void act_reload(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; do_reload(NULL); }
 static void act_refresh(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; quota_refresh_now(); }
 static void act_quit(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; g_application_quit(G_APPLICATION(md_app)); }
@@ -444,7 +585,11 @@ static void activate(GtkApplication *app, gpointer u) {
   cairo_font_options_destroy(fo);
 
   clip_init();
-  if (cfg.quota_on) quota_init();
+  quota_init();
+  board_init();
+  agents_init();
+  data_init();
+  cc_init();
   if (cfg.notes_on) notes_init();
   if (cfg.music_on) music_init();
   relayout();
@@ -480,7 +625,7 @@ int main(int argc, char **argv) {
   gdk_set_allowed_backends("x11");
   md_app = gtk_application_new("dev.monodesk.Desktop", G_APPLICATION_DEFAULT_FLAGS);
   static const GActionEntry acts[] = {
-    {"notes", act_notes, NULL, NULL, NULL, {0}}, {"clipboard", act_clip, NULL, NULL, NULL, {0}}, {"focus", act_focus, NULL, NULL, NULL, {0}},
+    {"notes", act_notes, NULL, NULL, NULL, {0}}, {"clipboard", act_clip, NULL, NULL, NULL, {0}}, {"focus", act_focus, NULL, NULL, NULL, {0}}, {"cc", act_cc, NULL, NULL, NULL, {0}},
     {"reload", act_reload, NULL, NULL, NULL, {0}}, {"refresh", act_refresh, NULL, NULL, NULL, {0}},
     {"snapshot", act_snapshot, "s", NULL, NULL, {0}}, {"qa", act_qa, "s", NULL, NULL, {0}}, {"quit", act_quit, NULL, NULL, NULL, {0}},
   };

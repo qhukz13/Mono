@@ -4,7 +4,9 @@
 cd "$(dirname "$0")"
 monodesk-ctl quit 2>/dev/null; sleep 1; pkill -x monodesk 2>/dev/null
 rm -f "$HOME/.config/autostart/monodesk.desktop"
-rm -f "$HOME/.local/bin/monodesk" "$HOME/.local/bin/monodesk-ctl" "$HOME/.local/bin/monodesk-launcher"
+rm -f "$HOME/.local/bin/monodesk" "$HOME/.local/bin/monodesk-ctl" "$HOME/.local/bin/monodesk-launcher" "$HOME/.local/bin/monodesk-hook"
+python3 scripts/claude-hooks.py remove 2>/dev/null || true
+rm -rf "$HOME/.config/xfce4/panel/launcher-14" "$HOME/.cache/monodesk/agents"
 sh restore.sh "$@"
 # remove the capture hook only after restore (restore brings back the original status line anyway)
 [ -f "$HOME/.claude/statusline.sh" ] && sed -i '/monodesk/d' "$HOME/.claude/statusline.sh"

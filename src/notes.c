@@ -2,7 +2,7 @@
  * One GtkTextBuffer is shared by the transparent desktop view and the Super+N popup editor.
  * Plain Markdown file; debounced atomic writes (temp + fsync + rename); external edits are detected
  * through a file monitor and never silently overwritten (a conflict copy is kept). */
-#include "md.h"
+#include "ui.h"
 #include <gdk/gdkx.h>
 #include <glib/gstdio.h>
 #include <string.h>
@@ -221,36 +221,29 @@ static GtkWidget *make_view(void) {
 
 static gboolean buffer_empty(void) { return gtk_text_buffer_get_char_count(buf) == 0; }
 
+#define NP 12   /* window padding: corner markers sit 8 px outside the content, like every Concept C module */
 static gboolean draw_bg(GtkWidget *w, cairo_t *cr, gpointer u) {
   (void)u;
   int ww = gtk_widget_get_allocated_width(w), hh = gtk_widget_get_allocated_height(w);
-  cairo_save(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-  cairo_set_source_rgba(cr, 0, 0, 0, 0);
-  cairo_paint(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  clear(cr);
   if (editing) {
     md_set_rgb(cr, cfg.bg, 0.94);
-    cairo_rectangle(cr, 0, 0, ww, hh); cairo_fill(cr);
-    md_set_rgb(cr, cfg.active, 1);
-    cairo_set_line_width(cr, 1);
-    cairo_rectangle(cr, 0.5, 0.5, ww - 1, hh - 1); cairo_stroke(cr);
+    cairo_rectangle(cr, NP - 6, NP + 20, ww - 2 * NP + 12, hh - 2 * NP - 14); cairo_fill(cr);
   }
-  /* quiet structural rule on the leading edge */
-  md_set_rgb(cr, editing ? cfg.inactive : cfg.active, 1);
-  cairo_rectangle(cr, 0, 0, 1, hh); cairo_fill(cr);
-  cairo_restore(cr);
+  /* module 04: corner markers + numbered header + dotted rule */
+  double x = NP, y = NP, cw = ww - 2 * NP;
+  corners(cr, x - 8, y - 8, cw + 16, hh - 2 * NP + 16, 5, editing ? cfg.sec : cfg.inactive, 1);
+  text(cr, x, y, MONO, 7.5, W_N, cfg.dim, 1, "04", AL_L, 0);
+  text_sp(cr, x + 20, y, MONO, 7.5, W_M, cfg.support, 1, "NOTES", AL_L, 1.0);
+  text(cr, x + cw, y, MONO, 7.5, W_N, cfg.sec, 1, editing ? "EDITING · ESC" : buffer_empty() ? "EMPTY" : "INBOX.MD", AL_R, 0);
+  dotted(cr, x, y + 16, cw, cfg.border);
   return FALSE;
 }
 
 static gboolean draw_placeholder(GtkWidget *w, cairo_t *cr, gpointer u) {
   (void)w; (void)u;
   if (!buffer_empty() || editing) return FALSE;
-  PangoLayout *l = md_layout(cr, cfg.font_mono, cfg.fs_small, PANGO_WEIGHT_NORMAL, "+ note");
-  md_set_rgb(cr, cfg.inactive, 1);
-  cairo_move_to(cr, 12, 5);
-  pango_cairo_show_layout(cr, l);
-  g_object_unref(l);
+  text(cr, NP, NP + 29, MONO, cfg.fs_small, W_N, cfg.dim, 1, "+ note", AL_L, 0);
   return FALSE;
 }
 
@@ -270,6 +263,7 @@ static gboolean on_focus_out(GtkWidget *w, GdkEvent *e, gpointer u) {
 /* Focus is accepted only after an explicit click on the note. */
 static gboolean on_win_press(GtkWidget *w, GdkEventButton *e, gpointer u) {
   (void)u;
+  if (w == win && e->y < NP + 18) { notes_toggle_popup(); return TRUE; }   /* header: larger editor */
   if (!gtk_window_get_accept_focus(GTK_WINDOW(win))) {
     gtk_window_set_accept_focus(GTK_WINDOW(win), TRUE);
     gtk_window_present_with_time(GTK_WINDOW(win), e->time);
@@ -283,22 +277,14 @@ static gboolean popup_draw(GtkWidget *w, cairo_t *cr, gpointer u) {
   (void)u;
   int ww = gtk_widget_get_allocated_width(w), hh = gtk_widget_get_allocated_height(w);
   cairo_save(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-  md_set_rgb(cr, cfg.bg, 1.0);
-  cairo_paint(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-  md_set_rgb(cr, cfg.border, 1);
-  cairo_set_line_width(cr, 1);
-  cairo_rectangle(cr, 0.5, 0.5, ww - 1, hh - 1); cairo_stroke(cr);
-  PangoLayout *l = md_layout(cr, cfg.font_mono, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, "inbox.md");
-  int tw, th; md_text_size(l, &tw, &th);
-  md_set_rgb(cr, cfg.inactive, 1);
-  cairo_move_to(cr, 14, 10); pango_cairo_show_layout(cr, l);
-  g_object_unref(l);
-  l = md_layout(cr, cfg.font_mono, cfg.fs_small - 0.5, PANGO_WEIGHT_NORMAL, "esc");
-  md_text_size(l, &tw, &th);
-  cairo_move_to(cr, ww - 14 - tw, 10); pango_cairo_show_layout(cr, l);
-  g_object_unref(l);
+  clear(cr);
+  fill(cr, 3, 3, ww - 6, hh - 6, cfg.bg, 1);
+  box(cr, 3, 3, ww - 6, hh - 6, cfg.border, 1);
+  corners(cr, 1, 1, ww - 2, hh - 2, 6, cfg.support, 1);
+  text(cr, 16, 12, MONO, 7.5, W_N, cfg.dim, 1, "04", AL_L, 0);
+  text_sp(cr, 36, 12, MONO, 7.5, W_M, cfg.support, 1, "NOTES · INBOX.MD", AL_L, 1.0);
+  text(cr, ww - 16, 12, MONO, 7.5, W_N, cfg.sec, 1, "CTRL+S SAVE · ESC CLOSE", AL_R, 0);
+  dotted(cr, 16, 30, ww - 32, cfg.border);
   cairo_restore(cr);
   return FALSE;
 }
@@ -321,8 +307,8 @@ void notes_toggle_popup(void) {
     pview = make_view();
     gtk_widget_set_name(pview, "monodesk-notes-editor");
     gtk_container_add(GTK_CONTAINER(sc), pview);
-    gtk_widget_set_margin_top(sc, 30);
-    gtk_widget_set_margin_start(sc, 14); gtk_widget_set_margin_end(sc, 8); gtk_widget_set_margin_bottom(sc, 12);
+    gtk_widget_set_margin_top(sc, 38);
+    gtk_widget_set_margin_start(sc, 16); gtk_widget_set_margin_end(sc, 10); gtk_widget_set_margin_bottom(sc, 14);
     gtk_container_add(GTK_CONTAINER(popup), sc);
     g_signal_connect(popup, "draw", G_CALLBACK(popup_draw), NULL);
     g_signal_connect(popup, "key-press-event", G_CALLBACK(on_key), NULL);
@@ -332,10 +318,10 @@ void notes_toggle_popup(void) {
   }
   if (gtk_widget_get_visible(popup)) { save_now(NULL); gtk_widget_hide(popup); return; }
   GdkRectangle s = md_screen();
-  int pw = MAX(W + 120, 400), ph = 300;
+  int pw = MAX(W + 260, 580), ph = MIN(560, s.height - 200);
   gtk_window_set_default_size(GTK_WINDOW(popup), pw, ph);
   gtk_window_resize(GTK_WINDOW(popup), pw, ph);
-  gtk_window_move(GTK_WINDOW(popup), s.x + s.width - cfg.margin_x - pw, s.y + cfg.panel_height + cfg.margin_top);
+  gtk_window_move(GTK_WINDOW(popup), s.x + s.width - (int)(28 * cfg.scale) - pw, s.y + cfg.panel_height + 22);
   gtk_widget_show(popup);
   guint32 t = gdk_x11_get_server_time(gtk_widget_get_window(popup));
   gtk_window_present_with_time(GTK_WINDOW(popup), t);
@@ -391,11 +377,11 @@ void notes_layout(void) {
     watch_file();
   }
   GdkRectangle s = md_screen(), p = md_protected();
-  W = MIN(cfg.notes_w, MAX(180, s.x + s.width - (p.x + p.width) - 2 * cfg.margin_x));
+  W = MIN(cfg.notes_w, MAX(180, s.x + s.width - (p.x + p.width) - 80)) + 2 * NP;
   gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), cfg.notes_h);
   gtk_widget_set_size_request(win, W, -1);
   gtk_window_resize(GTK_WINDOW(win), W, 1);
-  gtk_window_move(GTK_WINDOW(win), s.x + s.width - cfg.margin_x - W, s.y + cfg.panel_height + cfg.margin_top);
+  gtk_window_move(GTK_WINDOW(win), s.x + s.width - (int)(40 * cfg.scale) - W + NP, s.y + (int)((cfg.panel_height + 34) * cfg.scale) - NP);
 }
 
 void notes_set_active(gboolean on) {
@@ -427,10 +413,10 @@ void notes_init(void) {
   gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 22);
   view = make_view();
   gtk_container_add(GTK_CONTAINER(scroll), view);
-  gtk_widget_set_margin_start(scroll, 12);
-  gtk_widget_set_margin_end(scroll, 6);
-  gtk_widget_set_margin_top(scroll, 4);
-  gtk_widget_set_margin_bottom(scroll, 4);
+  gtk_widget_set_margin_start(scroll, NP);
+  gtk_widget_set_margin_end(scroll, NP - 4);
+  gtk_widget_set_margin_top(scroll, NP + 21);
+  gtk_widget_set_margin_bottom(scroll, NP + 2);
   gtk_container_add(GTK_CONTAINER(win), scroll);
   g_signal_connect(win, "draw", G_CALLBACK(draw_bg), NULL);
   g_signal_connect_after(win, "draw", G_CALLBACK(draw_placeholder), NULL);

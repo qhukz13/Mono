@@ -1,11 +1,11 @@
 #!/bin/sh
-# monodesk-ctl notes|clipboard|focus|reload|refresh|quit|snapshot FILE — talks to the running instance over D-Bus.
+# monodesk-ctl notes|cc|clipboard|focus|reload|refresh|quit|snapshot FILE|qa STATE — talks to the running instance over D-Bus.
 act="$1"; shift
 case "$act" in
-  notes|clipboard|focus|reload|refresh|quit) param='[]' ;;
+  notes|cc|clipboard|focus|reload|refresh|quit) param='[]' ;;
   snapshot) param="[<'${1:-/tmp/monodesk-snapshot.png}'>]" ;;
-  qa) param="[<'${1:-off}'>]" ;;   # visual QA states: quota:0..2 | music | off
-  *) echo "usage: monodesk-ctl notes|clipboard|focus|reload|refresh|quit|snapshot [file]" >&2; exit 2 ;;
+  qa) param="[<'${1:-off}'>]" ;;   # visual QA: quota:N repo:N menu:N ctx:N day overview system sessions cc cc:PAGE music off
+  *) echo "usage: monodesk-ctl notes|cc|clipboard|focus|reload|refresh|quit|snapshot [file]|qa STATE" >&2; exit 2 ;;
 esac
 exec gdbus call --session --dest dev.monodesk.Desktop --object-path /dev/monodesk/Desktop \
   --method org.gtk.Actions.Activate "$act" "$param" '{}' >/dev/null

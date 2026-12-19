@@ -501,6 +501,18 @@ static void control(const char *method) {
                          NULL, NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL);
 }
 
+void music_cmd(const char *method) { control(method); }
+void music_media(MdMedia *m) {
+  memset(m, 0, sizeof *m);
+  if (!cur) return;
+  m->present = TRUE;
+  m->playing = !strcmp(cur->status, "Playing");
+  g_strlcpy(m->title, cur->title ? cur->title : "", sizeof m->title);
+  g_strlcpy(m->artist, cur->artist ? cur->artist : "", sizeof m->artist);
+  m->len = cur->length / 1e6; m->pos = cur_pos() / 1e6;
+  m->pos_ok = cur->length > 0 && pos_stuck < 1;
+}
+
 /* ------------------------------------------------------------------ input */
 static int control_at(double x, double y) {
   double cy = spec_y + cfg.spec_h + 20;

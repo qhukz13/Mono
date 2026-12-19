@@ -14,13 +14,28 @@ say "backup → $(sh scripts/backup.sh)"
 say "build (make -j2)"
 nice make -j2 >/dev/null
 
+# MONO 1.0 rollback snapshot — taken once, before the first MONO 2 install (never overwritten)
+M1="$DATA/mono1"
+if [ ! -d "$M1" ] && [ -x "$BIN/monodesk" ] && ! strings "$BIN/monodesk" | grep -q monodesk-command-center; then
+  say "MONO 1.0 snapshot → $M1"
+  mkdir -p "$M1/bin"
+  for f in monodesk monodesk-ctl monodesk-claude-capture monodesk-launcher; do [ -f "$BIN/$f" ] && cp "$BIN/$f" "$M1/bin/"; done
+  cp "$CONF/monodesk.toml" "$M1/" 2>/dev/null || true
+  for ch in xfce4-panel xfce4-keyboard-shortcuts; do cp "$HOME/.config/xfce4/xfconf/xfce-perchannel-xml/$ch.xml" "$M1/" 2>/dev/null || true; done
+  cp "$HOME/.claude/settings.json" "$M1/claude-settings.json" 2>/dev/null || true
+fi
+
 say "install files"
-mkdir -p "$BIN" "$DATA/logos" "$DATA/rofi" "$CONF" "$HOME/.themes" "$HOME/.config/autostart"
-install -m755 build/monodesk scripts/monodesk-ctl scripts/monodesk-claude-capture scripts/monodesk-launcher "$BIN/"
+mkdir -p "$BIN" "$DATA/logos" "$DATA/rofi" "$DATA/icons" "$CONF" "$HOME/.themes" "$HOME/.config/autostart"
+install -m755 build/monodesk build/monodesk-hook scripts/monodesk-ctl scripts/monodesk-claude-capture scripts/monodesk-launcher "$BIN/"
+cp assets/icons/*.svg "$DATA/icons/"
+cp config/monodesk.toml "$DATA/monodesk.default.toml"
 cp assets/logos/*.svg "$DATA/logos/"
 cp themes/rofi/mono.rasi "$DATA/rofi/"
 [ -f "$CONF/monodesk.toml" ] || cp config/monodesk.toml "$CONF/monodesk.toml"
 grep -q '^\[clipboard\]' "$CONF/monodesk.toml" || sed -n '/^\[clipboard\]/,$p' config/monodesk.toml >> "$CONF/monodesk.toml"
+say "config: add MONO 2 sections (existing values kept)"
+python3 scripts/config-migrate.py config/monodesk.toml "$CONF/monodesk.toml" preview
 
 say "Claude status-line capture hook (rate_limits only)"
 SL="$HOME/.claude/statusline.sh"
@@ -30,6 +45,9 @@ if [ -f "$SL" ] && ! grep -q monodesk-claude-capture "$SL"; then
 # monodesk: persist only rate_limits for the desktop quota widget (added by monochrome-desktop)\\
 printf \"%s\" \"\$input\" | \"\$HOME/.local/bin/monodesk-claude-capture\" >/dev/null 2>\&1 \&" "$SL"
 fi
+
+say "Claude Code hooks → agent states (only {state, ts} per session; rollback: scripts/claude-hooks.py remove)"
+[ -d "$HOME/.claude" ] && python3 scripts/claude-hooks.py install
 
 say "GTK CSS (panel islands, menus, calendar, whisker menu)"
 sh scripts/css-install.sh
@@ -50,6 +68,7 @@ say "keyboard shortcuts"
 sc() { xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/$1" -n -t string -s "$2" 2>/dev/null ||
        xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/$1" -s "$2"; }
 sc "<Super>n" "monodesk-ctl notes"
+sc "<Super>a" "monodesk-ctl cc"
 sc "<Super>v" "monodesk-ctl clipboard"
 sc "<Shift><Super>f" "monodesk-ctl focus"
 sc "<Super>space" "monodesk-launcher"
@@ -63,7 +82,7 @@ cat > "$HOME/.config/autostart/monodesk.desktop" <<EOD
 [Desktop Entry]
 Type=Application
 Name=monodesk
-Comment=Monochrome desktop widgets (quota, notes, music)
+Comment=MONO desktop: agents, repositories, commits, notes, system, music, Command Center
 Exec=$BIN/monodesk
 OnlyShowIn=XFCE;
 X-XFCE-Autostart-Override=true

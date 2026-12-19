@@ -114,6 +114,24 @@ if [ -f $PLUG/libxfce4powermanager.so ]; then
   plugin 12 power-manager-plugin
   right="$right 12"
 fi
+# Command Center button (MONO 2.0): a launcher running `monodesk-ctl cc` (Super+A does the same)
+plugin 14 launcher
+LD="$HOME/.config/xfce4/panel/launcher-14"; mkdir -p "$LD"
+cat > "$LD/monodesk-cc.desktop" <<EOD
+[Desktop Entry]
+Type=Application
+Name=Command Center
+Comment=MONO Command Center (Super+A)
+Exec=monodesk-ctl cc
+Icon=$HOME/.local/share/monodesk/icons/monodesk-cc.svg
+Terminal=false
+StartupNotify=false
+EOD
+q -p /plugins/plugin-14/items -rR 2>/dev/null || true
+q -p /plugins/plugin-14/items -n -a -t string -s monodesk-cc.desktop
+set_ /plugins/plugin-14/show-label bool false
+set_ /plugins/plugin-14/move-first bool false
+right="$right 14"
 plugin 10 actions
 set_ /plugins/plugin-10/appearance int 1                 # single session menu
 q -p /plugins/plugin-10/items -rR 2>/dev/null || true

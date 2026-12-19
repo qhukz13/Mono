@@ -16,6 +16,10 @@ icon        = "#C8C8C8"   # logos, note text
 text        = "#E8E8E8"   # values, titles
 emphasis    = "#FFFFFF"   # low-quota warning, hover
 
+[ui]
+scale = 1.0                 # 0.9 – 1.15; the left column must stay clear of the artwork
+secondary_brightness = 118  # % applied to secondary/inactive label colours on the board
+
 [fonts]
 sans  = "Inter"
 mono  = "IBM Plex Mono"
@@ -50,10 +54,41 @@ codex_command = "codex"
 antigravity_command = "agy"
 claude_capture = "~/.cache/monodesk/claude-rate-limits.json"
 
-[notes]
+[repos]                      # 02 REPOSITORIES
+enabled = true
+pinned = ""                 # "Name=~/path; Name=~/path" — display order; the rest are recently active repos
+rows = 6
+refresh_seconds = 90        # git status of the listed rows, only while visible; never fetches
+editor = "zed"
+file_manager = "xdg-open"
+
+[commits]                    # 03 COMMITS — local git history, not GitHub contributions
+enabled = true
+projects_dir = "~/Projects" # scanned two levels deep; dependency folders skipped
+identities = ""             # extra author e-mails (comma separated); global user.email is always included
+refresh_minutes = 20
+
+[system]                     # 05 SYSTEM
+enabled = true
+refresh_seconds = 2
+
+[agents]
+notifications = true
+notify_completed = true
+notify_error = true
+notify_approval = true
+notify_quota = true
+panel_indicator = true      # approval indicator in the top bar, only while an agent waits
+panel_indicator_right = 232 # px from the right screen edge
+
+[focus]
+hide_music = true
+do_not_disturb = false
+
+[notes]                      # 04 NOTES
 enabled = true
 path = "~/Notes/inbox.md"
-width = 264
+width = 300
 max_height = 300
 
 [music]
