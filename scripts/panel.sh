@@ -45,8 +45,14 @@ plugin 1 whiskermenu
 set_ /plugins/plugin-1/button-icon string view-app-grid-symbolic
 set_ /plugins/plugin-1/button-title string ""
 set_ /plugins/plugin-1/show-button-title bool false
-set_ /plugins/plugin-1/item-icon-size int -1        # no (coloured) app icons
+set_ /plugins/plugin-1/launcher-icon-size int -1    # no (coloured) app icons
 set_ /plugins/plugin-1/category-icon-size int -1
+set_ /plugins/plugin-1/profile-shape int 2           # hide avatar header
+set_ /plugins/plugin-1/menu-height int 440
+set_ /plugins/plugin-1/menu-width int 420
+for c in settings lockscreen switchuser logoutuser restart shutdown suspend hibernate logout menueditor profile; do
+  set_ /plugins/plugin-1/show-command-$c bool false  # session actions live in the panel power menu
+done
 plugin 4 pager
 set_ /plugins/plugin-4/miniature-view bool false
 set_ /plugins/plugin-4/rows int 1

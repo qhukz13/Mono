@@ -40,6 +40,9 @@ xfconf-query -c xfce4-notifyd -p /theme -s Mono-Notify
 xfconf-query -c xfce4-notifyd -p /notify-location -r 2>/dev/null; xfconf-query -c xfce4-notifyd -p /notify-location -n -t string -s bottom-right  # clear of artwork and widgets
 xfconf-query -c xfce4-notifyd -p /initial-opacity -s 1.0
 
+say "grayscale font antialiasing (subpixel AA paints coloured fringes)"
+xfconf-query -c xsettings -p /Xft/RGBA -s none
+
 say "desktop: no icons"
 xfconf-query -c xfce4-desktop -p /desktop-icons/style -n -t int -s 0 2>/dev/null || xfconf-query -c xfce4-desktop -p /desktop-icons/style -s 0
 

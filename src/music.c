@@ -526,7 +526,8 @@ static gboolean on_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u) {
   return FALSE;
 }
 static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer u) {
-  (void)w; (void)u;
+  (void)u;
+  if (!hovered) on_enter(w, NULL, NULL);   /* enter may be missed when the window appears under the pointer */
   int h = control_at(e->x, e->y);
   if (h != hot) { hot = h; gtk_widget_queue_draw(win); }
   return FALSE;
