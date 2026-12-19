@@ -1,0 +1,10 @@
+# MONO 2.0 preview configuration (isolated: the production ~/.config/monodesk/monodesk.toml is only read).
+# Design tokens and fonts come from monodesk.toml; values here are preview-specific.
+
+[projects]
+# Pinned projects in display order: Name=path; Name=path
+pinned = "QUANTA=~/Projects/QUANTA/worktrees/integration;Noesis=~/Projects/Noesis;Synapse=~/Projects/Synapse;Auris=~/Projects/auris;monochrome-desktop=~/Projects/monochrome-desktop;InferenceLab=~/Projects/InferenceLab"
+
+[git]
+# Extra author e-mails counted as "mine" (comma separated). Keep personal addresses in the
+# git-ignored mono2.local.toml instead:  [git]  identities = "a@example.com,b@example.com"

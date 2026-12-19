@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>MONO 2.0 · design review</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* MONO tokens: #000 #080808 #101010 #181818 #242424 #303030 #555 #777 #AAA #C8C8C8 #E8E8E8 #FFF — no colour, no shadows */
+  :root { --bg:#000; --s1:#080808; --s2:#101010; --s3:#181818; --line:#242424; --b:#303030; --dim:#555; --sec:#777; --sup:#aaa; --ic:#c8c8c8; --tx:#e8e8e8; --em:#fff;
+          --sans: Inter, "Inter Display", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); color: var(--ic); font: 13px/1.5 var(--sans); height: 100%; }
+  body { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 28px; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+  h1 { font: 500 13px var(--mono); letter-spacing: .14em; color: var(--tx); white-space: nowrap; }
+  h1 span { color: var(--dim); }
+  nav { display: flex; gap: 2px; }
+  nav button, .states button { background: none; border: 0; color: var(--sec); font: 12px var(--sans); padding: 6px 12px; cursor: pointer; border-bottom: 1px solid transparent; }
+  nav button:hover, .states button:hover { color: var(--tx); }
+  nav button.on { color: var(--em); border-bottom-color: var(--em); }
+  nav button kbd, .keys kbd { font: 10px var(--mono); color: var(--dim); margin-right: 6px; }
+  .spacer { flex: 1; }
+  .keys { font: 11px var(--mono); color: var(--dim); white-space: nowrap; }
+  .keys kbd { color: var(--sup); border: 1px solid var(--b); padding: 0 4px; margin: 0 3px 0 10px; }
+  main { display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
+  main.wide { grid-template-columns: 1fr 0; }
+  #stage { position: relative; display: flex; align-items: center; justify-content: center; background: #000; min-height: 0; padding: 14px; }
+  #stage img { max-width: 100%; max-height: 100%; outline: 1px solid var(--line); image-rendering: auto; cursor: zoom-in; }
+  #stage:fullscreen { padding: 0; }
+  #stage:fullscreen img { outline: 0; cursor: default; }
+  #stage .cap { position: absolute; left: 22px; bottom: 20px; font: 11px var(--mono); color: var(--sec); background: #000; padding: 2px 8px; border: 1px solid var(--line); }
+  #stage:fullscreen .cap { left: 12px; bottom: 12px; }
+  aside { border-left: 1px solid var(--line); overflow-y: auto; padding: 18px 20px 28px; }
+  main.wide aside { display: none; }
+  aside h2 { font: 500 15px var(--sans); color: var(--tx); margin-bottom: 2px; }
+  aside .tag { font: 11px var(--mono); color: var(--sec); margin-bottom: 14px; }
+  aside h3 { font: 600 10px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--sec); margin: 18px 0 6px; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
+  aside p, aside li { color: var(--ic); font-size: 12.5px; }
+  aside ul { list-style: none; }
+  aside li { padding-left: 14px; position: relative; margin: 3px 0; }
+  aside li::before { content: ""; position: absolute; left: 2px; top: 8px; width: 4px; height: 4px; background: var(--sec); }
+  aside .state p { color: var(--tx); }
+  aside .real { font: 11px var(--mono); color: var(--sup); margin-top: 6px; }
+  .meter { display: flex; align-items: center; gap: 10px; font: 11px var(--mono); color: var(--sup); margin: 4px 0; }
+  .meter b { font-weight: 400; color: var(--sec); width: 110px; }
+  .seg { display: flex; gap: 2px; } .seg i { width: 9px; height: 6px; background: var(--line); } .seg i.on { background: var(--ic); }
+  footer { border-top: 1px solid var(--line); padding: 8px 20px; display: flex; align-items: center; gap: 18px; }
+  .states { display: flex; flex-wrap: wrap; gap: 0; }
+  .states button { font: 11px var(--mono); padding: 4px 9px; }
+  .states button.on { color: var(--em); border-bottom-color: var(--em); }
+  .states button.na { color: var(--b); cursor: default; }
+  a { color: var(--sup); text-decoration: none; border-bottom: 1px solid var(--b); } a:hover { color: var(--em); }
+  #files { display: none; position: fixed; inset: 60px 20% 60px 20%; background: var(--s1); border: 1px solid var(--b); padding: 18px 22px; overflow: auto; z-index: 5; font: 12px var(--mono); }
+  #files.open { display: block; }
+  #files h3 { font: 600 10px var(--sans); letter-spacing: .14em; color: var(--sec); margin: 12px 0 4px; }
+  #files a { display: inline-block; margin: 1px 14px 1px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MONO 2.0 <span>/ design review</span></h1>
+  <nav id="concepts"></nav>
+  <div class="spacer"></div>
+  <div class="keys"><kbd>0–3</kbd>концепт<kbd>←→</kbd>состояние<kbd>F</kbd>полный экран<kbd>D</kbd>описание<kbd>L</kbd>файлы</div>
+</header>
+<main id="main">
+  <div id="stage"><img id="shot" alt=""><div class="cap" id="cap"></div></div>
+  <aside id="info"></aside>
+</main>
+<footer><div class="states" id="states"></div><div class="spacer"></div><a id="full" href="#" target="_blank">открыть в полном разрешении</a></footer>
+<div id="files"></div>
+<script>
+const STATES = [
+  ["playing", "музыка", "Музыка играет · лёгкая нагрузка · две сессии агентов (симуляция).", "git, проекты, текущая телеметрия — реальные; квоты, история телеметрии, трек, спектр, заметки, сессии — симуляция"],
+  ["paused", "пауза", "Музыка на паузе: управление и «спящий» ряд ячеек спектра держат композицию.", "как в «музыка»"],
+  ["cc", "command center", "Command Center открыт (Super+A или иконка в панели). Фокус клавиатуры на громкости.", "громкость, яркость, устройства, батарея — реальные значения; переключение — симуляция"],
+  ["cc2", "cc · вторичная", "Вторичная страница: A — виджеты, B — звук и устройства, C — сеть.", "имена Wi-Fi-сетей заменены; действия симулируются"],
+  ["git", "git · день", "Наведение на день тепловой карты: дата, число локальных коммитов, репозитории.", "реальные локальные коммиты (дедупликация клонов/ворктри); это не вклад GitHub"],
+  ["project", "проект", "Наведение на проект: ветка, статус, remote, последний коммит, путь, агенты проекта.", "реальный git status / git log"],
+  ["menu", "выбор агента", "Средний клик по проекту: Claude Code / Codex / Antigravity в каталоге проекта, интерактивно, без промпта.", "запуск в превью симулируется (./preview.sh X --live — реально)"],
+  ["telemetry", "система", "Подробности системы под высокой нагрузкой: ядра, память, swap, сеть, процессы.", "ядра/память/сеть/процессы — реальные при обычной нагрузке; здесь нагрузка симулирована"],
+  ["agents", "сессии", "Все сессии агентов, ожидание подтверждения, запуск новой сессии отдельно.", "симуляция (состояния, которые дадут хуки)"],
+  ["busy", "нагрузка", "Пять сессий, одна ждёт подтверждения, CPU 87 %, 84 °C, очень длинное имя ветки.", "симуляция для проверки плотности"],
+  ["idle", "пусто", "Нет агентов, нет плеера, пустые заметки — проверка баланса пустого стола.", "реальные квоты/git/проекты"],
+  ["real-agents", "живые агенты", "Сессии агентов, как они есть сейчас: Claude Code сам пишет ~/.claude/sessions/<pid>.json (busy/idle).", "реальные данные, без хуков и без токенов"],
+];
+const C = {
+  current: { key: "0", name: "Текущий", tag: "MONO 1 · установлено", only: "shots/current-desktop.png",
+    about: "Установленный рабочий стол: квоты, заметки, музыка. Красиво, но пусто — точка отсчёта для сравнения.",
+    diff: ["Три виджета, никаких новых функций", "~13.5 MiB PSS, 0.00 % CPU в простое"], cx: 0, perf: [] },
+  A: { key: "1", name: "A · Pure Minimal", tag: "максимум воздуха · детали по наведению",
+    about: "Прозрачно, без карточек и разделителей, почти без подписей. Агенты живут внутри существующих колонок квот — одна точка на сессию (сплошная — работает, тусклая — простой, кольцо — ждёт). Проекты — тихий список имён справа под заметками. Компактная карта 26 недель и три шёпота-спарклайна.",
+    diff: ["Композиция: проекты справа, слева только квоты и git", "Типографика: Inter, мелко; цифры Plex Mono", "Плотность: минимальная; всё подробное — в поповерах", "Command Center: один плоский лист строк, вторичная страница — виджеты"],
+    cx: 2, cxNote: "~1.3k строк C поверх общего бэкенда", pss: "+3…5 MiB", cpu: "≈0 % в покое; 1 сэмпл /proc раз в 2 с только когда стол виден",
+    perf: ["Меньше всего текстовых раскладок → самые дешёвые перерисовки", "Спарклайны 118×10 px: перерисовка региона, не окна"] },
+  B: { key: "2", name: "B · Developer Workstation", tag: "баланс эстетики и продуктивности · предпочтение",
+    about: "Прозрачные поверхности, тонкие горизонтальные разделители, подписанные группы. Одна левая колонка с общей кромкой: квоты → агенты → проекты; карта активности внизу слева, система внизу справа на той же линии. Command Center — сгруппированные плитки, компактные слайдеры, быстрый доступ к агентам и проектам.",
+    diff: ["Композиция: левая колонка-сайдбар + нижняя полоса git | музыка | система", "Типографика: подписи-капители с трекингом, Inter + Plex Mono", "Плотность: средняя; ветка и счётчики изменений видны сразу", "Command Center: карточки на тёмных поверхностях, сегмент профиля питания, вторичная страница — звук"],
+    cx: 3, cxNote: "~2.0k строк C поверх общего бэкенда", pss: "+4…7 MiB", cpu: "≈0.01–0.03 % в покое (видимый стол)",
+    perf: ["Квоты +12 %, заметки шире на 14 %; музыка без изменений", "Списки агентов/проектов перерисовываются только при изменении данных"] },
+  C: { key: "3", name: "C · Industrial Terminal", tag: "инструментальная выразительность · выше плотность",
+    about: "Нумерованные модули, обрамлённые только угловыми маркерами, строгая сетка, IBM Plex Mono везде, сегментные индикаторы и пунктирные линейки. Карта коммитов нарисована дизерингом Байера — та же цифровая фактура, что и на обоях. Каждое число — реальная величина, без декоративного «шума».",
+    diff: ["Композиция: модули 01–05 на строгой сетке, квоты — строками с сегментными шкалами", "Типографика: только моноширинный, капс с трекингом", "Плотность: высокая — таблица репозиториев (!mod ?new ↑↓ age), ядра, swap, сеть", "Command Center: модульная панель NET / SESSION / AUDIO / MEDIA / AGENTS / REPOS / POWER, вторичная — сеть"],
+    cx: 4, cxNote: "~2.4k строк C поверх общего бэкенда", pss: "+5…8 MiB", cpu: "≈0.02–0.04 % в покое",
+    perf: ["Больше всего текста на кадр → дороже полная перерисовка (21 мс против 16 мс у A в превью)", "Дизеринг-клетки рисуются один раз и кэшируются в поверхности"] },
+};
+const order = ["current", "A", "B", "C"];
+let cur = "B", st = 0;
+const $ = id => document.getElementById(id);
+function file(c, i) { if (c === "current") return C.current.only; const n = String(i + 1).padStart(2, "0"); return `shots/${c}-${n}-${STATES[i][0]}.png`; }
+function seg(n) { return '<span class="seg">' + [1,2,3,4,5].map(i => `<i class="${i <= n ? "on" : ""}"></i>`).join("") + "</span>"; }
+function render() {
+  const c = C[cur];
+  $("concepts").innerHTML = order.map(k => `<button class="${k === cur ? "on" : ""}" data-k="${k}"><kbd>${C[k].key}</kbd>${C[k].name}</button>`).join("");
+  $("states").innerHTML = STATES.map((s, i) => `<button class="${cur === "current" ? "na" : i === st ? "on" : ""}" data-i="${i}">${s[1]}</button>`).join("");
+  const f = file(cur, st);
+  $("shot").src = f; $("full").href = f; $("cap").textContent = cur === "current" ? "current · " + f : `${cur} · ${STATES[st][0]} · 1920×1080`;
+  const s = STATES[st];
+  let h = `<h2>${c.name}</h2><div class="tag">${c.tag}</div><p>${c.about}</p>`;
+  if (cur !== "current") h += `<h3>это состояние</h3><div class="state"><p>${s[2]}</p><div class="real">реально / симуляция: ${s[3]}</div></div>`;
+  h += `<h3>отличия</h3><ul>${c.diff.map(d => `<li>${d}</li>`).join("")}</ul>`;
+  if (cur !== "current") {
+    h += `<h3>сложность production</h3><div class="meter"><b>относительно</b>${seg(c.cx)}</div><p style="color:var(--sec)">${c.cxNote}; общий бэкенд (git-кэш, статус проектов, /proc-телеметрия, агенты, окно Command Center) ≈1.8k строк для любого варианта.</p>`;
+    h += `<h3>производительность (оценка)</h3><div class="meter"><b>PSS monodesk</b>${c.pss} к 13.5 MiB</div><div class="meter"><b>CPU</b>${c.cpu}</div><ul>${c.perf.map(d => `<li>${d}</li>`).join("")}</ul>`;
+    h += `<p style="color:var(--dim);font-size:11px;margin-top:8px">Это инженерные цели и оценки, а не измерения production-сборки. Измерено в превью: сэмпл телеметрии 0.16 мс, скан агентов 2.2 мс, git-активность 0.7 с (тёплый кэш, фоновый поток), 1.7 с (холодный).</p>`;
+  }
+  $("info").innerHTML = h;
+  location.hash = cur + "/" + STATES[st][0];
+}
+function go(k) { if (C[k]) { cur = k; render(); } }
+function step(d) { if (cur === "current") return; st = (st + d + STATES.length) % STATES.length; render(); }
+function fs() { const s = $("stage"); document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen(); }
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (b && b.dataset.k) go(b.dataset.k);
+  if (b && b.dataset.i && cur !== "current") { st = +b.dataset.i; render(); }
+  if (e.target.id === "shot") fs();
+  if ($("files").classList.contains("open") && !e.target.closest("#files")) $("files").classList.remove("open");
+});
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k >= "0" && k <= "3") go(order[+k]);
+  else if (k === "a" || k === "b" || k === "c") go(k.toUpperCase());
+  else if (k === "arrowright" || k === "j") step(1);
+  else if (k === "arrowleft" || k === "k") step(-1);
+  else if (k === "arrowup") go(order[(order.indexOf(cur) + 3) % 4]);
+  else if (k === "arrowdown") go(order[(order.indexOf(cur) + 1) % 4]);
+  else if (k === "f") fs();
+  else if (k === "d") $("main").classList.toggle("wide");
+  else if (k === "l") $("files").classList.toggle("open");
+  else if (k === "escape") $("files").classList.remove("open");
+  else return;
+  e.preventDefault();
+});
+$("files").innerHTML = "<h3>FULL-RESOLUTION SCREENSHOTS (1920×1080)</h3>" + '<a href="shots/current-desktop.png" target="_blank">current-desktop.png</a>' +
+  ["A", "B", "C"].map(c => `<h3>CONCEPT ${c}</h3>` + STATES.map((s, i) => `<a href="${file(c, i)}" target="_blank">${file(c, i).slice(6)}</a>`).join("")).join("");
+const hs = location.hash.slice(1).split("/");
+if (C[hs[0]]) cur = hs[0];
+const si = STATES.findIndex(s => s[0] === hs[1]); if (si >= 0) st = si;
+render();
+</script>
+</body>
+</html>

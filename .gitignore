@@ -1,2 +1,4 @@
 build/
 *.o
+preview/build/
+preview/mono2.local.toml
