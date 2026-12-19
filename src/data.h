@@ -51,7 +51,7 @@ typedef struct {
   double mem_total, mem_avail, swap_used, swap_total;   /* GiB */
   double freq;                                          /* GHz average */
   double rx, tx;                                        /* KiB/s */
-  struct { char name[24]; double cpu, mem; } top[5], topm[5]; int ntop, ntopm;
+  struct { char name[24]; double cpu, mem; } top[5], topm[5]; gboolean top_ok; int ntop, ntopm;
   gboolean temp_ok;
   int bat; char bat_state[16]; double bat_w; gboolean bat_ok;
 } Telemetry;

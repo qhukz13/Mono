@@ -531,8 +531,12 @@ void telemetry_sample(void) {
 
 /* Top processes by CPU over the last interval and by resident memory — only while the details view is open. */
 void top_processes(double interval) {
-  static GHashTable *prev;
+  static GHashTable *prev; static gint64 prev_t;
   if (!prev) prev = g_hash_table_new(g_direct_hash, g_direct_equal);
+  gint64 now = g_get_monotonic_time();
+  /* measured interval since the previous sample; 0 = baseline only (or a stale baseline older than 10 s) */
+  interval = prev_t && now - prev_t < 10 * G_USEC_PER_SEC ? (now - prev_t) / 1e6 : 0;
+  (void)0;
   long hz = sysconf(_SC_CLK_TCK), page = sysconf(_SC_PAGESIZE);
   Telemetry *t = &M.tel;
   struct { char n[24]; double c, m; } bc[5], bm[5]; memset(bc, 0, sizeof bc); memset(bm, 0, sizeof bm);
@@ -563,7 +567,8 @@ void top_processes(double interval) {
     }
   }
   if (d) closedir(d);
-  g_hash_table_destroy(prev); prev = cur;
+  g_hash_table_destroy(prev); prev = cur; prev_t = now;
+  t->top_ok = interval > 0;
   t->ntop = t->ntopm = 0;
   for (int i = 0; i < 3 && bc[i].n[0]; i++) { g_strlcpy(t->top[i].name, bc[i].n, 24); t->top[i].cpu = bc[i].c; t->top[i].mem = bc[i].m; t->ntop++; }
   for (int i = 0; i < 3 && bm[i].n[0]; i++) { g_strlcpy(t->topm[i].name, bm[i].n, 24); t->topm[i].cpu = bm[i].c; t->topm[i].mem = bm[i].m; t->ntopm++; }

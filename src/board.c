@@ -442,12 +442,12 @@ static void P_system(cairo_t *cr, int unused, double *ow, double *oh) {
     text(cr, x + iw, yy, MONO, 7, W_N, cfg.dim, 1, "MEM", AL_R, 0);
     yy += 15;
     int n = part ? t->ntopm : t->ntop;
-    if (!n) { text(cr, x, yy, MONO, 7.5, W_N, cfg.dim, 1, "sampling…", AL_L, 0); yy += 14; }
+    if (!n || (!part && !t->top_ok)) { text(cr, x, yy, MONO, 7.5, W_N, cfg.dim, 1, "sampling…", AL_L, 0); yy += 14; if (!part) n = 0; }
     for (int i = 0; i < n; i++) {
       const char *nm = part ? t->topm[i].name : t->top[i].name;
       double c = part ? t->topm[i].cpu : t->top[i].cpu, m = part ? t->topm[i].mem : t->top[i].mem;
       text(cr, x, yy, MONO, 8, W_N, i == 0 ? cfg.text : cfg.icon, 1, nm, AL_L, 160);
-      g_snprintf(buf, sizeof buf, "%.0f%%", c); text(cr, x + iw - 50, yy, MONO, 8, W_N, cfg.support, 1, buf, AL_R, 0);
+      if (t->top_ok) g_snprintf(buf, sizeof buf, "%.0f%%", c); else g_strlcpy(buf, "—", sizeof buf); text(cr, x + iw - 50, yy, MONO, 8, W_N, cfg.support, 1, buf, AL_R, 0);
       g_snprintf(buf, sizeof buf, "%.0fM", m); text(cr, x + iw, yy, MONO, 8, W_N, cfg.sec, 1, buf, AL_R, 0);
       yy += 14;
     }
@@ -576,6 +576,11 @@ static void pop_hide(void) {
   if (k == P_DAY) surf_redraw(m03);
 }
 /* anchor: a hit of surface s; side 0 right, 1 below, 2 above, 3 left (auto-flips on the right half) */
+static gboolean top_followup(gpointer u) {
+  (void)u;
+  if (pop_kind == P_SYSTEM && pop->shown) { top_processes(0); surf_redraw(pop); }
+  return G_SOURCE_REMOVE;
+}
 static void pop_show(int kind, int idx, Surf *s, const Hit *a, int side, gboolean pinned) {
   if (!a || !pop_fn(kind)) return;
   if (hide_src) { g_source_remove(hide_src); hide_src = 0; }
@@ -602,7 +607,7 @@ static void pop_show(int kind, int idx, Surf *s, const Hit *a, int side, gboolea
   if (pinned && !pop->grabbed) surf_grab(pop);
   else if (!pinned && pop->grabbed) surf_ungrab(pop);
   if (was_menu || kind == P_AGENTMENU || kind == P_CTXMENU) surf_redraw(m02);
-  if (kind == P_SYSTEM) { top_processes(0); }
+  if (kind == P_SYSTEM) { top_processes(0); g_timeout_add(500, top_followup, NULL); }
 }
 
 static void open_editor(const char *path) {
@@ -819,6 +824,6 @@ void board_qa(const char *w) {
   else if (g_str_has_prefix(w, "ctx")) pop_show(P_CTXMENU, n, m02, hit_find(m02, HK_REPO, n), 0, FALSE);
   else if (!strcmp(w, "day")) { int d = M.git.today_idx; for (int k = M.git.today_idx; k >= 0; k--) if (M.git.count[k]) { d = k; break; } pop_show(P_DAY, d, m03, hit_find(m03, HK_DAY, d), 2, FALSE); }
   else if (!strcmp(w, "overview")) pop_show(P_OVERVIEW, 0, m03, hit_find(m03, HK_STATS, 0), 2, FALSE);
-  else if (!strcmp(w, "system")) { top_processes(0); pop_show(P_SYSTEM, 0, m05, hit_find(m05, HK_MOD05, 0), 3, FALSE); }
+  else if (!strcmp(w, "system")) { pop_show(P_SYSTEM, 0, m05, hit_find(m05, HK_MOD05, 0), 3, FALSE); }
   else if (!strcmp(w, "sessions")) pop_show(P_SESSIONS, 0, m01, hit_find(m01, HK_SESSHDR, 0), 0, FALSE);
 }

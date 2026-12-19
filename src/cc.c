@@ -105,9 +105,13 @@ static void read_sys(GTask *t, gpointer s, gpointer d, GCancellable *c) {
     if ((o = run(a8))) {
       char **ls = g_strsplit(o, "\n", -1);
       for (char **l = ls; *l && x->nnet < 10; l++) {
-        char *f[6]; if (nm_split(*l, f, 6) < 4 || !*f[1]) continue;
-        gboolean dup = FALSE; for (int i = 0; i < x->nnet && !dup; i++) dup = !strcmp(x->net_ssid[i], f[1]);
-        if (dup) continue;
+        char *f[6]; int nf = nm_split(*l, f, 6); if (nf < 4 || !*f[1]) continue;
+        int dup = -1; for (int i = 0; i < x->nnet && dup < 0; i++) if (!strcmp(x->net_ssid[i], f[1])) dup = i;
+        if (dup >= 0) {   /* same SSID on several access points: keep the one in use / strongest */
+          if (f[0][0] == '*') { x->net_cur[dup] = TRUE; g_strlcpy(x->wifi, f[1], sizeof x->wifi); x->wifi_signal = atoi(f[2]); }
+          x->net_sig[dup] = MAX(x->net_sig[dup], atoi(f[2]));
+          continue;
+        }
         int i = x->nnet++;
         g_strlcpy(x->net_ssid[i], f[1], sizeof x->net_ssid[0]);
         x->net_sig[i] = atoi(f[2]); x->net_cur[i] = f[0][0] == '*';
@@ -117,6 +121,14 @@ static void read_sys(GTask *t, gpointer s, gpointer d, GCancellable *c) {
       g_strfreev(ls); g_free(o);
     }
     g_hash_table_destroy(known);
+    if (!x->wifi[0]) {   /* AP list can be momentarily empty (scan in progress): fall back to the active connection */
+      char *a8b[] = {"nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active", NULL};
+      if ((o = run(a8b))) {
+        char **ls = g_strsplit(o, "\n", -1);
+        for (char **l = ls; *l; l++) { char *f[4]; if (nm_split(*l, f, 4) >= 2 && strstr(f[1], "wireless")) { g_strlcpy(x->wifi, f[0], sizeof x->wifi); break; } }
+        g_strfreev(ls); g_free(o);
+      }
+    }
   }
   char *a9[] = {"bluetoothctl", "show", NULL};
   if ((o = run(a9))) { x->bt_ok = strstr(o, "Controller") != NULL; x->bt_on = strstr(o, "Powered: yes") != NULL; g_free(o); }
@@ -240,7 +252,7 @@ static double page_main(cairo_t *cr, double ix, double yy, double iw) {
   cline(cr, CC_BT, ix + 10, my + 20, cw - 20, "BT", bl, S.bt_on, "ON", "OFF", S.bt_ok);
   /* SESSION */
   my = cmod(cr, sx, yy, cw, 70, "SESSION");
-  cline(cr, CC_FOCUS, sx + 10, my, cw - 20, "FOCUS", "SUPER+⇧F", md_focus_mode, "ON", "OFF", TRUE);
+  cline(cr, CC_FOCUS, sx + 10, my, cw - 20, "FOCUS", NULL, md_focus_mode, "ON", "OFF", TRUE);
   cline(cr, CC_DND, sx + 10, my + 20, cw - 20, "DND", NULL, S.dnd, "ON", "OFF", TRUE);
   if (cch(CC_NETPAGE)) box(cr, ix + cw - 26, yy + 3, 22, 16, cfg.support, 1);
   icon(cr, "chev", ix + cw - 15, yy + 11, 10, cch(CC_NETPAGE) ? cfg.emph : cfg.dim, 1);
@@ -576,7 +588,7 @@ static void activate(int id, int button) {
   if (id == CC_BACK) { go(page == PG_REPOS || page == PG_WIDGETS || page == PG_SETTINGS || page == PG_NET || page == PG_AUDIO || page == PG_POWER ? PG_MAIN : PG_MAIN); return; }
   if (id == CC_WIFI) { const char *a[] = {"nmcli", "radio", "wifi", S.wifi_on ? "off" : "on", NULL}; sh(a); S.wifi_on = !S.wifi_on; refresh_soon(1500); }
   else if (id == CC_BT) { const char *a[] = {"bluetoothctl", "power", S.bt_on ? "off" : "on", NULL}; sh(a); S.bt_on = !S.bt_on; refresh_soon(1500); }
-  else if (id == CC_NETPAGE) go(PG_NET);
+  else if (id == CC_NETPAGE) { go(PG_NET); if (S.wifi_on) { const char *a[] = {"nmcli", "device", "wifi", "rescan", NULL}; sh(a); refresh_soon(3500); } }
   else if (id == CC_MIC) { const char *a[] = {"pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle", NULL}; sh(a); S.mic_muted = !S.mic_muted; }
   else if (id == CC_MUTE) { const char *a[] = {"pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle", NULL}; sh(a); S.muted = !S.muted; }
   else if (id == CC_FOCUS) { md_toggle_focus(); }

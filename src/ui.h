@@ -21,7 +21,7 @@ struct Surf {
   const char *name;
   int x, y, w, h;          /* screen position / size in device pixels */
   SurfDraw draw; SurfAct act; SurfHover hover; SurfKey key;
-  Hit hits[320]; int nh;
+  Hit hits[512]; int nh;
   int hk, hi;              /* hovered hit */
   gboolean popup, grabbed, shown;
   double scale;

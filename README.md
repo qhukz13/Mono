@@ -190,3 +190,23 @@ Noto Sans JP (OFL) was installed to `~/.local/share/fonts`, because the system h
 * The lock screen (xfce4-screensaver) was left as it is. Its dialog follows the GTK theme, and authentication was not
   touched.
 * xfce4-panel cannot stretch to a continuous bar when windows are maximized, so the island layout is static (by design).
+
+## MONO 2.0 — Industrial Terminal
+
+Modules: 01 agents/quota · 02 repositories · 03 commits (local git, dithered) · 04 notes · 05 system · music spectrum · Command Center.
+Screenshots: `docs/mono2/`. Design exploration: branch `design/mono-2-concepts`, `design-review/index.html`.
+
+| Shortcut | Action |
+|---|---|
+| Super+A | Command Center (also the sliders button in the panel) |
+| Super+N | notes · Esc saves and closes · click the 04 header for the large editor |
+| Super+Shift+F | focus mode |
+
+Data sources (all real, no simulation):
+- **Agents** — Claude Code `~/.claude/sessions/*.json` + optional hooks (`monodesk-hook`, writes only `{state, ts}` per session to `~/.cache/monodesk/agents/`; `scripts/claude-hooks.py remove` to drop them); Codex: event *types* of the latest rollout lines; Antigravity: process only → `RUNNING`.
+- **Repositories** — `git --no-optional-locks status --porcelain=v2`, asynchronous, every 90 s while visible, never fetches. Pins/order: `[repos] pinned`.
+- **Commits** — local history of `~/Projects` (two levels), your identities only, deduplicated by commit hash; cached in `~/.cache/monodesk/git-activity.tsv`, refreshed every 20 min only if refs changed. Not GitHub contributions.
+- **System** — `/proc`, `/sys` every 2 s while visible; process list only while the details popover is open.
+- **Command Center** — pactl, nmcli, bluetoothctl, xfpm-power-backlight-helper (pkexec), xfconf (notifyd DND), xflock4, xfce4-session-logout. Restart/shutdown/log out/suspend require a second press.
+
+Rollback: `./rollback-mono1.sh` (MONO 1.0 snapshot in `~/.local/share/monodesk/mono1/`, git tag `mono-1.0`). Full removal: `./uninstall.sh` (+ `./restore.sh` for the original pre-MONO backup).

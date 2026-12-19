@@ -38,7 +38,7 @@ out, sec = [], ""
 for l in txt.split("\n"):
     t = l.strip()
     if t.startswith("["): sec = t[1:t.index("]")]
-    if sec == "notes" and re.match(r"width\s*=\s*264\b", t): l = re.sub(r"264", "300", l, 1)
+    if sec == "notes" and re.match(r"width\s*=\s*264\b", t): l = re.sub(r"264", "300", l, count=1)
     out.append(l)
 txt = "\n".join(out)
 if len(sys.argv) > 3:
@@ -54,7 +54,7 @@ if len(sys.argv) > 3:
             for l in txt.split("\n"):
                 t = l.strip()
                 if t.startswith("["): sec = t[1:t.index("]")]
-                if sec == us and re.match(r'%s\s*=\s*""' % uk, t): l = re.sub(r'""', v.replace("\\", "\\\\"), l, 1)
+                if sec == us and re.match(r'%s\s*=\s*""' % uk, t): l = re.sub(r'""', v.replace("\\", "\\\\"), l, count=1)
                 out.append(l)
             txt = "\n".join(out)
 open(sys.argv[2] + ".tmp", "w").write(txt)
