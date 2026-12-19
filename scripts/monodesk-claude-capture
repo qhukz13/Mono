@@ -1,0 +1,10 @@
+#!/bin/sh
+# Reads the Claude Code status-line JSON on stdin and persists ONLY the rate_limits object
+# (used percentages + reset times) for the monodesk quota widget. No tokens, paths or transcripts.
+out="${XDG_CACHE_HOME:-$HOME/.cache}/monodesk/claude-rate-limits.json"
+JQ=$(command -v jq || echo "$HOME/.local/bin/jq")
+mkdir -p "$(dirname "$out")"
+tmp="$out.tmp.$$"
+umask 077
+"$JQ" -c 'select(.rate_limits != null) | {v:1, captured_at:(now|floor), rate_limits:(.rate_limits|with_entries(select(.value!=null))|map_values({used_percentage, resets_at}))}' >"$tmp" 2>/dev/null
+if [ -s "$tmp" ]; then mv -f "$tmp" "$out"; else rm -f "$tmp"; fi

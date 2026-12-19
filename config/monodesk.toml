@@ -1,0 +1,67 @@
+# monodesk — central configuration (~/.config/monodesk/monodesk.toml)
+# Saved changes are applied live (file monitor); `monodesk-ctl reload` forces it.
+# Strict monochrome: express state with brightness and weight, never hue.
+
+[colors]
+wallpaper   = "#000000"
+background  = "#080808"   # primary background / popover surface
+surface     = "#101010"
+interactive = "#181818"
+active      = "#242424"   # empty indicator cells, dividers
+border      = "#303030"
+inactive    = "#555555"
+secondary   = "#777777"   # countdowns, artist, captions
+supporting  = "#AAAAAA"   # spectrum, labels
+icon        = "#C8C8C8"   # logos, note text
+text        = "#E8E8E8"   # values, titles
+emphasis    = "#FFFFFF"   # low-quota warning, hover
+
+[fonts]
+sans  = "Inter"
+mono  = "IBM Plex Mono"
+small = 8.0
+body  = 9.5
+title = 10.5
+value = 12.0
+
+[layout]
+wallpaper     = "~/Downloads/eyesneverlie.png"
+panel_height  = 28        # space reserved by the top bar
+margin_x      = 36
+margin_top    = 28        # gap below the bar
+margin_bottom = 44
+# Protected artwork region as fractions of the wallpaper image (illustration + Japanese caption).
+protect_x0 = 0.283
+protect_x1 = 0.717
+protect_y0 = 0.300
+protect_y1 = 0.664
+protect_padding = 40      # extra breathing room in px
+
+[quota]
+enabled = true
+width = 264
+refresh_seconds = 240     # Codex and Antigravity; Claude updates passively from the status line
+stale_after_seconds = 1800
+window = "tightest"       # tightest | 5h | weekly
+antigravity_group = ""    # e.g. "Gemini" to show only that model group in the compact view
+terminal = "kitty --directory ~"
+claude_command = "claude"
+codex_command = "codex"
+antigravity_command = "agy"
+claude_capture = "~/.cache/monodesk/claude-rate-limits.json"
+
+[notes]
+enabled = true
+path = "~/Notes/inbox.md"
+width = 264
+max_height = 300
+
+[music]
+enabled = true
+width_percent = 34
+bars = 64
+spectrum_height = 40
+fps = 20
+gain = 1.0
+hide_after_seconds = 6
+preferred_player = "auris"
