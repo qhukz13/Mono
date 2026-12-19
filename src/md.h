@@ -31,6 +31,9 @@ typedef struct {
   double gain;
   /* notes */
   char notes_path[512];
+  /* clipboard */
+  gboolean clip_on, clip_skip_secrets;
+  int clip_max;
 } MdConfig;
 
 extern MdConfig cfg;
@@ -49,10 +52,12 @@ GdkRectangle md_protected(void);
 cairo_surface_t *md_logo_mask(const char *name, int px);
 void md_log(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
 void md_spawn_in_terminal(const char *cmd);
+char *md_hex(MdRGB c);
 
 /* components */
 void quota_init(void);  void quota_layout(void);  void quota_set_active(gboolean on);  GtkWidget *quota_window(void);
 void quota_refresh_now(void);
 void notes_init(void);  void notes_layout(void);  void notes_set_active(gboolean on);  GtkWidget *notes_window(void);
 void notes_toggle_popup(void); void notes_restyle(void);
+void clip_init(void); void clip_toggle(void); void clip_restyle(void);
 void music_init(void);  void music_layout(void);  void music_set_active(gboolean on);  GtkWidget *music_window(void);

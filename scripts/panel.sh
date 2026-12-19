@@ -45,6 +45,8 @@ plugin 1 whiskermenu
 set_ /plugins/plugin-1/button-icon string view-app-grid-symbolic
 set_ /plugins/plugin-1/button-title string ""
 set_ /plugins/plugin-1/show-button-title bool false
+set_ /plugins/plugin-1/item-icon-size int -1        # no (coloured) app icons
+set_ /plugins/plugin-1/category-icon-size int -1
 plugin 4 pager
 set_ /plugins/plugin-4/miniature-view bool false
 set_ /plugins/plugin-4/rows int 1

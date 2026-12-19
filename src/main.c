@@ -144,6 +144,10 @@ void md_config_load(void) {
   cfg.notes_h = gd("notes.max_height", 300);
   gstr(cfg.notes_path, sizeof cfg.notes_path, "notes.path", "~/Notes/inbox.md");
 
+  cfg.clip_on = gb("clipboard.enabled", TRUE);
+  cfg.clip_max = gd("clipboard.max_entries", 40);
+  cfg.clip_skip_secrets = gb("clipboard.skip_secret_like", TRUE);
+
   cfg.music_on = gb("music.enabled", TRUE);
   cfg.music_w_pct = gd("music.width_percent", 34);
   cfg.bars = CLAMP((int)gd("music.bars", 64), 16, 128);
@@ -155,6 +159,7 @@ void md_config_load(void) {
 }
 
 /* ---------------------------------------------------------------- drawing helpers */
+char *md_hex(MdRGB c) { return g_strdup_printf("#%02x%02x%02x", (int)(c.r * 255 + .5), (int)(c.g * 255 + .5), (int)(c.b * 255 + .5)); }
 void md_set_rgb(cairo_t *cr, MdRGB c, double a) { cairo_set_source_rgba(cr, c.r, c.g, c.b, a); }
 
 PangoLayout *md_layout(cairo_t *cr, const char *family, double size, int weight, const char *text) {
@@ -347,6 +352,7 @@ static gboolean do_reload(gpointer u) {
   reload_src = 0;
   md_config_load();
   notes_restyle();
+  clip_restyle();
   relayout();
   md_log("config reloaded");
   return G_SOURCE_REMOVE;
@@ -396,6 +402,7 @@ static void act_snapshot(GSimpleAction *a, GVariant *p, gpointer u) {
   md_log("snapshot written to %s", out);
 }
 
+static void act_clip(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; clip_toggle(); }
 static void act_notes(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (cfg.notes_on) notes_toggle_popup(); }
 static void act_focus(GSimpleAction *a, GVariant *p, gpointer u) {
   (void)a; (void)p; (void)u;
@@ -427,6 +434,7 @@ static void activate(GtkApplication *app, gpointer u) {
   gdk_screen_set_font_options(gdk_screen_get_default(), fo);
   cairo_font_options_destroy(fo);
 
+  clip_init();
   if (cfg.quota_on) quota_init();
   if (cfg.notes_on) notes_init();
   if (cfg.music_on) music_init();
@@ -463,7 +471,7 @@ int main(int argc, char **argv) {
   gdk_set_allowed_backends("x11");
   md_app = gtk_application_new("dev.monodesk.Desktop", G_APPLICATION_DEFAULT_FLAGS);
   static const GActionEntry acts[] = {
-    {"notes", act_notes, NULL, NULL, NULL, {0}}, {"focus", act_focus, NULL, NULL, NULL, {0}},
+    {"notes", act_notes, NULL, NULL, NULL, {0}}, {"clipboard", act_clip, NULL, NULL, NULL, {0}}, {"focus", act_focus, NULL, NULL, NULL, {0}},
     {"reload", act_reload, NULL, NULL, NULL, {0}}, {"refresh", act_refresh, NULL, NULL, NULL, {0}},
     {"snapshot", act_snapshot, "s", NULL, NULL, {0}}, {"quit", act_quit, NULL, NULL, NULL, {0}},
   };

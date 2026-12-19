@@ -65,3 +65,8 @@ fps = 20
 gain = 1.0
 hide_after_seconds = 6
 preferred_player = "auris"
+
+[clipboard]
+enabled = true
+max_entries = 40          # in memory only; never written to disk
+skip_secret_like = true   # also skip long single-token strings that look like API keys

@@ -1,0 +1,17 @@
+/* monochrome-desktop rofi theme — dark, flat, keyboard first */
+* {
+  bg: #080808; surface: #101010; line: #2a2a2a; dim: #555555; sec: #777777; txt: #c8c8c8; hi: #ffffff;
+  background-color: transparent; text-color: @txt; font: "Inter 10";
+}
+window { width: 520px; location: north; anchor: north; y-offset: 120px; background-color: @bg; border: 1px; border-color: @line; border-radius: 0; padding: 12px; }
+mainbox { spacing: 8px; children: [ inputbar, listview ]; }
+inputbar { background-color: @surface; border: 1px; border-color: #242424; padding: 7px 10px; children: [ prompt, entry ]; spacing: 8px; }
+prompt { text-color: @dim; font: "IBM Plex Mono 9"; }
+entry { placeholder: "search"; placeholder-color: @dim; cursor: text; }
+listview { lines: 8; fixed-height: false; scrollbar: false; spacing: 0; }
+element { padding: 6px 10px; spacing: 10px; }
+element-icon { size: 16px; }
+element-text { text-color: inherit; }
+element normal.normal, element alternate.normal { text-color: @txt; }
+element selected.normal { background-color: #1a1a1a; text-color: @hi; }
+message { padding: 6px 10px; } textbox { text-color: @sec; }

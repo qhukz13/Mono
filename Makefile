@@ -4,7 +4,7 @@ PKGS    = gtk+-3.0 json-glib-1.0 x11
 CFLAGS  ?= -O2 -pipe
 CFLAGS  += -fcx-limited-range -std=gnu11 -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS))
 LDLIBS  = $(shell pkg-config --libs $(PKGS)) -lm -ldl
-SRC     = src/main.c src/quota.c src/music.c src/notes.c
+SRC     = src/main.c src/quota.c src/music.c src/notes.c src/clip.c
 OBJ     = $(SRC:src/%.c=build/%.o)
 
 build/monodesk: $(OBJ)

@@ -81,6 +81,7 @@ static void fft(float complex *a, int n) {
 }
 
 static gboolean frame_ready(gpointer u);
+static double sens_saved = 4.0;
 
 static gpointer capture(gpointer u) {
   (void)u;
@@ -90,7 +91,7 @@ static gpointer capture(gpointer u) {
   float prev[MAXBARS] = {0}, fall[MAXBARS] = {0}, mem[MAXBARS] = {0};
   int lo[MAXBARS], hi[MAXBARS];
   float weight[MAXBARS];
-  double sens = 1.0;
+  double sens = sens_saved;   /* carried over between capture sessions */
   int quiet_frames = 0;
   fft_init();
   for (int i = 0; i < NFFT; i++) win_fn[i] = 0.5f - 0.5f * cosf(2 * (float)M_PI * i / (NFFT - 1));
@@ -160,6 +161,7 @@ static gpointer capture(gpointer u) {
     g_mutex_unlock(&mx);
     if (g_atomic_int_compare_and_exchange(&idle_pending, 0, 1)) g_idle_add(frame_ready, NULL);
   }
+  sens_saved = sens;
   if (s) p_free(s);
   g_free(ring); g_free(hopbuf); g_free(buf);
   return NULL;

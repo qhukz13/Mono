@@ -1,0 +1,7 @@
+#!/bin/sh
+# Super+Space: rofi (monochrome theme) when installed, otherwise the themed Whisker Menu.
+if command -v rofi >/dev/null 2>&1; then
+  pkill -x rofi && exit 0
+  exec rofi -show drun -theme "$HOME/.local/share/monodesk/rofi/mono.rasi" -drun-display-format '{name}' -no-lazy-grab
+fi
+exec xfce4-popup-whiskermenu

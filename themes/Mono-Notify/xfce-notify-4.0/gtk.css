@@ -1,0 +1,22 @@
+/* Mono-Notify — compact monochrome xfce4-notifyd theme (also used for volume / brightness OSD) */
+#XfceNotifyWindow {
+  background-color: #080808;
+  border: 1px solid #2a2a2a;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 12px;
+}
+#XfceNotifyWindow:hover { border-color: #555555; }
+#XfceNotifyWindow label { color: #aaaaaa; font-family: "Inter"; font-size: 9pt; }
+#XfceNotifyWindow label#summary { color: #e8e8e8; font-weight: 500; font-size: 9.5pt; }
+#XfceNotifyWindow label#body { color: #aaaaaa; }
+#XfceNotifyWindow image { -gtk-icon-style: symbolic; color: #c8c8c8; }
+#XfceNotifyWindow button {
+  background: none; background-color: #101010; color: #c8c8c8;
+  border: 1px solid #242424; border-radius: 0; box-shadow: none; padding: 3px 10px;
+}
+#XfceNotifyWindow button:hover { background-color: #181818; color: #ffffff; border-color: #555555; }
+#XfceNotifyWindow progressbar { min-height: 2px; }
+#XfceNotifyWindow progressbar trough { background-color: #242424; border: none; border-radius: 0; min-height: 2px; }
+#XfceNotifyWindow progressbar progress { background-color: #e8e8e8; border: none; border-radius: 0; min-height: 2px; }
+#XfceNotifyWindow progressbar text { color: #777777; font-family: "IBM Plex Mono"; font-size: 8pt; }

@@ -261,7 +261,22 @@ static void set_editing(gboolean e) {
   if (!e) save_now(NULL);
 }
 static gboolean on_focus_in(GtkWidget *w, GdkEvent *e, gpointer u) { (void)w; (void)e; (void)u; set_editing(TRUE); return FALSE; }
-static gboolean on_focus_out(GtkWidget *w, GdkEvent *e, gpointer u) { (void)w; (void)e; (void)u; set_editing(FALSE); return FALSE; }
+static gboolean on_focus_out(GtkWidget *w, GdkEvent *e, gpointer u) {
+  (void)w; (void)e; (void)u;
+  set_editing(FALSE);
+  gtk_window_set_accept_focus(GTK_WINDOW(win), FALSE);   /* WM must not hand focus to the desktop note by itself */
+  return FALSE;
+}
+/* Focus is accepted only after an explicit click on the note. */
+static gboolean on_win_press(GtkWidget *w, GdkEventButton *e, gpointer u) {
+  (void)u;
+  if (!gtk_window_get_accept_focus(GTK_WINDOW(win))) {
+    gtk_window_set_accept_focus(GTK_WINDOW(win), TRUE);
+    gtk_window_present_with_time(GTK_WINDOW(win), e->time);
+    gtk_widget_grab_focus(view);
+  }
+  return FALSE;
+}
 
 static gboolean popup_focus_out(GtkWidget *w, GdkEvent *e, gpointer u) { (void)w; (void)e; (void)u; save_now(NULL); return FALSE; }
 static gboolean popup_draw(GtkWidget *w, cairo_t *cr, gpointer u) {
@@ -269,7 +284,7 @@ static gboolean popup_draw(GtkWidget *w, cairo_t *cr, gpointer u) {
   int ww = gtk_widget_get_allocated_width(w), hh = gtk_widget_get_allocated_height(w);
   cairo_save(cr);
   cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-  md_set_rgb(cr, cfg.bg, 0.98);
+  md_set_rgb(cr, cfg.bg, 1.0);
   cairo_paint(cr);
   cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
   md_set_rgb(cr, cfg.border, 1);
@@ -332,7 +347,7 @@ void notes_toggle_popup(void) {
 }
 
 /* ------------------------------------------------------------------ styling */
-static char *hex(MdRGB c) { return g_strdup_printf("#%02x%02x%02x", (int)(c.r * 255 + .5), (int)(c.g * 255 + .5), (int)(c.b * 255 + .5)); }
+#define hex md_hex
 
 void notes_restyle(void) {
   if (!buf) return;
@@ -403,7 +418,9 @@ void notes_init(void) {
   gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 10);
   notes_restyle();
 
-  win = md_desktop_window("monodesk-notes", TRUE);
+  win = md_desktop_window("monodesk-notes", FALSE);
+  gtk_widget_add_events(win, GDK_BUTTON_PRESS_MASK);
+  g_signal_connect(win, "button-press-event", G_CALLBACK(on_win_press), NULL);
   scroll = gtk_scrolled_window_new(NULL, NULL);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
@@ -417,6 +434,7 @@ void notes_init(void) {
   gtk_container_add(GTK_CONTAINER(win), scroll);
   g_signal_connect(win, "draw", G_CALLBACK(draw_bg), NULL);
   g_signal_connect_after(win, "draw", G_CALLBACK(draw_placeholder), NULL);
+  g_signal_connect(view, "button-press-event", G_CALLBACK(on_win_press), NULL);   /* runs before the view's own handler */
   g_signal_connect(view, "focus-in-event", G_CALLBACK(on_focus_in), NULL);
   g_signal_connect(view, "focus-out-event", G_CALLBACK(on_focus_out), NULL);
   g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
