@@ -12,11 +12,12 @@
 #define PAD 12          /* window margin around module content (corner markers sit 8 px outside it) */
 
 enum { HK_NONE, HK_MOD01, HK_QUOTA, HK_QLOGO, HK_SESS, HK_SESSHDR, HK_MOD02, HK_REPO, HK_MOD03, HK_DAY, HK_STATS,
-       HK_MOD05, HK_MENU = 20, HK_LAUNCH, HK_PSESS, HK_OVR, HK_POPBODY };
+       HK_MOD05, HK_MENU = 20, HK_LAUNCH, HK_PSESS, HK_OVR, HK_POPBODY, HK_SRC };
 enum { P_NONE, P_QUOTA, P_REPO, P_DAY, P_OVERVIEW, P_SYSTEM, P_SESSIONS, P_AGENTMENU, P_CTXMENU };
 
 static Surf *m01, *m02, *m03, *m05, *pop;
 static gboolean active;
+static GitActivity *act_src(void) { return cfg.commits_github ? &M.gh : &M.git; }   /* what module 03 shows */
 static int pop_kind, pop_idx, menu_sel;
 static gboolean pop_pinned;
 static guint hover_src, hide_src;
@@ -103,11 +104,12 @@ static void draw02(Surf *s, cairo_t *cr) {
   double x = PAD, y = PAD;
   int dirty = 0, pinned = 0;
   for (int i = 0; i < M.nproj; i++) { if (M.proj[i].modified || M.proj[i].untracked || M.proj[i].staged) dirty++; if (M.proj[i].pinned) pinned++; }
+  gboolean gh = cfg.github_on;   /* extra column: open pull requests / issues */
   char st[32]; g_snprintf(st, sizeof st, "PIN %d · DIRTY %d", pinned, dirty);
   double yy = module_frame(cr, x, y, LW, h02(), "02", "REPOSITORIES", st, HK_MOD02);
-  const char *hd[] = {"NAME", "BRANCH", "!MOD", "?NEW", "↑↓"};
-  double cx[] = {14, 136, 266, 304, 340};
-  for (int i = 0; i < 5; i++) text(cr, x + cx[i], yy, MONO, 7, W_N, cfg.dim, 1, hd[i], AL_L, 0);
+  const char *hd[] = {"NAME", "BRANCH", "!MOD", "?NEW", "↑↓", "PR/IS"};
+  double cx[] = {14, 136, gh ? 238 : 266, gh ? 272 : 304, gh ? 304 : 340, 346};
+  for (int i = 0; i < (gh ? 6 : 5); i++) text(cr, x + cx[i], yy, MONO, 7, W_N, cfg.dim, 1, hd[i], AL_L, 0);
   text(cr, x + LW, yy, MONO, 7, W_N, cfg.dim, 1, "AGE", AL_R, 0);
   yy += 16;
   if (!M.nproj) text(cr, x + 14, yy, MONO, 8, W_N, cfg.dim, 1, "READING REPOSITORIES…", AL_L, 0);
@@ -121,14 +123,17 @@ static void draw02(Surf *s, cairo_t *cr) {
     text(cr, x + 14, ry - 1, MONO, 8.5, W_M, hv ? cfg.emph : p->pinned ? cfg.text : cfg.icon, 1, p->name, AL_L, 110);
     for (int k = 0; k < M.nsess; k++) if (!strcmp(M.sess[k].project, p->name)) { state_glyph(cr, x + 128, ry + 5, 2.5, M.sess[k].st, 1); break; }
     if (!p->ok) { text(cr, x + 136, ry - 1, MONO, 8, W_N, cfg.dim, 1, "—", AL_L, 0); hit(x - 4, ry - 3, LW + 8, 18, HK_REPO, i); continue; }
-    text_mid(cr, x + 136, ry - 1, MONO, 8, W_N, cfg.sec, 1, p->detached ? "(detached)" : p->branch, AL_L, 122);
+    text_mid(cr, x + 136, ry - 1, MONO, 8, W_N, cfg.sec, 1, p->detached ? "(detached)" : p->branch, AL_L, gh ? 94 : 122);
     char b[24];
     g_snprintf(b, sizeof b, "%d", p->modified + p->staged);
-    text(cr, x + 266, ry - 1, MONO, 8, W_N, p->modified + p->staged ? cfg.text : cfg.border, 1, b, AL_L, 0);
+    text(cr, x + cx[2], ry - 1, MONO, 8, W_N, p->modified + p->staged ? cfg.text : cfg.border, 1, b, AL_L, 0);
     g_snprintf(b, sizeof b, "%d", p->untracked);
-    text(cr, x + 304, ry - 1, MONO, 8, W_N, p->untracked ? cfg.support : cfg.border, 1, b, AL_L, 0);
+    text(cr, x + cx[3], ry - 1, MONO, 8, W_N, p->untracked ? cfg.support : cfg.border, 1, b, AL_L, 0);
     if (p->has_upstream) g_snprintf(b, sizeof b, "%d/%d", p->ahead, p->behind); else g_strlcpy(b, "—", sizeof b);
-    text(cr, x + 340, ry - 1, MONO, 8, W_N, p->ahead || p->behind ? cfg.support : cfg.border, 1, b, AL_L, 0);
+    text(cr, x + cx[4], ry - 1, MONO, 8, W_N, p->ahead || p->behind ? cfg.support : cfg.border, 1, b, AL_L, 0);
+    const GhRepo *gr = gh ? github_repo(p) : NULL;
+    if (gr) g_snprintf(b, sizeof b, "%d/%d", gr->prs, gr->issues); else g_strlcpy(b, "—", sizeof b);
+    if (gh) text(cr, x + cx[5], ry - 1, MONO, 8, W_N, gr && (gr->prs || gr->issues) ? cfg.support : cfg.border, 1, b, AL_L, 0);
     char a[16], au[16]; fmt_ago(p->last_commit, a, sizeof a); up(au, a, sizeof au);
     text(cr, x + LW, ry - 1, MONO, 8, W_N, cfg.sec, 1, au, AL_R, 0);
     hit(x - 4, ry - 3, LW + 8, 18, HK_REPO, i);
@@ -137,7 +142,7 @@ static void draw02(Surf *s, cairo_t *cr) {
 
 /* ================================================================== 03 COMMITS */
 static int heatmap(cairo_t *cr, double x, double y, int weeks, int cell, int gap) {
-  GitActivity *G = &M.git;
+  GitActivity *G = act_src();
   int pitch = cell + gap;
   int first = G->today_idx - (weeks - 1) * 7 - (G->today_idx % 7);
   double ox = x + 16, oy = y + 14;
@@ -159,7 +164,7 @@ static int heatmap(cairo_t *cr, double x, double y, int weeks, int cell, int gap
     for (int r = 0; r < 7; r++) {
       int d = d0 + r;
       if (d < 0 || d > G->today_idx) continue;
-      int lv = G->ready ? heat_level(G->count[d]) : 0;
+      int lv = G->ready ? heat_level(G, G->count[d]) : 0;
       double cx = ox + w * pitch, cy = oy + r * pitch;
       if (lv == 0) fill(cr, cx + cell / 2 - 1, cy + cell / 2 - 1, 2, 2, empty, 1);
       else { col(cr, lv == 4 ? top : on, 1); dither_cell(cr, cx, cy, cell, lv); cairo_fill(cr); }
@@ -172,11 +177,30 @@ static int heatmap(cairo_t *cr, double x, double y, int weeks, int cell, int gap
 }
 static void draw03(Surf *s, cairo_t *cr) {
   (void)s;
-  GitActivity *G = &M.git;
+  GitActivity *G = act_src();
   double x = PAD, y = PAD, h = 25 + 14 + 7 * 8 + 30;
   char st[48];
-  if (G->ready) g_snprintf(st, sizeof st, "LOCAL · %d REPOS · 48W", G->nrepos_scanned); else g_strlcpy(st, G->scanning ? "SCANNING…" : "LOCAL · 48W", sizeof st);
-  double yy = module_frame(cr, x, y, LW, h, "03", "COMMITS", st, HK_MOD03);
+  gboolean gh = cfg.commits_github;
+  if (gh && M.gh_err[0]) g_snprintf(st, sizeof st, G->ready ? "%s · CACHED" : "%s", M.gh_err);
+  else if (G->ready) g_snprintf(st, sizeof st, "%d REPOS · 48W", G->nrepos_scanned); else g_strlcpy(st, G->scanning ? "SCANNING…" : "48W", sizeof st);
+  double yy = module_frame(cr, x, y, LW, h, "03", gh ? "CONTRIBUTIONS" : "COMMITS", NULL, HK_MOD03);
+  double rx = x + LW;
+  if (cfg.github_on) {   /* source switch: the active one is bright and underlined */
+    gboolean hs = hot(HK_SRC, 0);
+    const char *nm[] = {"GITHUB", "LOCAL"};
+    double end = rx;
+    for (int i = 0; i < 2; i++) {
+      gboolean on = (i == 0) == gh;
+      int tw = text_w(cr, MONO, 7.5, on ? W_M : W_N, nm[i]);
+      text(cr, rx, y, MONO, 7.5, on ? W_M : W_N, on ? cfg.text : hs ? cfg.support : cfg.dim, 1, nm[i], AL_R, 0);
+      if (on) fill(cr, rx - tw, y + 12, tw, 1, cfg.text, 1);
+      rx -= tw;
+      if (i == 0) { text(cr, rx - 4, y, MONO, 7.5, W_N, cfg.dim, 1, "/", AL_R, 0); rx -= 13; }
+    }
+    hit(rx - 4, y - 6, end - rx + 8, 22, HK_SRC, 0);
+    rx -= 14;
+  } else { text(cr, rx, y, MONO, 7.5, W_N, cfg.sec, 1, "LOCAL", AL_R, 0); rx -= 44; }
+  text(cr, rx, y, MONO, 7.5, W_N, cfg.sec, 1, st, AL_R, 0);
   heatmap(cr, x, yy, 48, 6, 2);
   yy += 14 + 7 * 8 + 10;
   struct { const char *k; int v; const char *u; } S[] = {
@@ -323,6 +347,8 @@ static void P_repo(cairo_t *cr, int i, double *ow, double *oh) {
   else if (!p->ahead && !p->behind) g_strlcpy(buf, "up to date (last fetch)", sizeof buf);
   else g_snprintf(buf, sizeof buf, "%d ahead · %d behind", p->ahead, p->behind);
   yy = kv(cr, x, yy, iw, "remote", buf);
+  const GhRepo *gr = github_repo(p);
+  if (gr) { g_snprintf(buf, sizeof buf, "%d open PR · %d open issues", gr->prs, gr->issues); yy = kv(cr, x, yy, iw, "github", buf); }
   char ago[16]; fmt_ago(p->last_commit, ago, sizeof ago);
   g_snprintf(buf, sizeof buf, "%s%s", ago, strcmp(ago, "now") && strcmp(ago, "—") ? " ago" : "");
   yy = kv(cr, x, yy, iw, "last commit", buf);
@@ -342,13 +368,15 @@ static void P_repo(cairo_t *cr, int i, double *ow, double *oh) {
 }
 
 static void P_day(cairo_t *cr, int d, double *ow, double *oh) {
-  GitActivity *G = &M.git;
+  GitActivity *G = act_src();
   double w = 240, x = 15, iw = w - 30, yy = 14;
   char date[48], buf[64];
   day_date(d, date, sizeof date, TRUE);
   ptitle(cr, x, yy, date);
   yy += 20;
-  if (!G->count[d]) g_strlcpy(buf, "no local commits", sizeof buf);
+  gboolean gh = cfg.commits_github;
+  if (gh) g_snprintf(buf, sizeof buf, G->count[d] == 1 ? "%d contribution" : "%d contributions", G->count[d]);
+  else if (!G->count[d]) g_strlcpy(buf, "no local commits", sizeof buf);
   else g_snprintf(buf, sizeof buf, G->count[d] == 1 ? "1 local commit" : "%d local commits", G->count[d]);
   text(cr, x, yy, MONO, 8.5, W_N, G->count[d] ? cfg.text : cfg.sec, 1, buf, AL_L, 0);
   yy += 18;
@@ -360,16 +388,17 @@ static void P_day(cairo_t *cr, int d, double *ow, double *oh) {
     text(cr, x + 10, yy, MONO, 8, W_N, cfg.icon, 1, G->repo[i], AL_L, iw - 10);
     yy += 15; shown++;
   }
-  text(cr, x, yy + 4, MONO, 6.5, W_N, cfg.dim, 1, "local git · not GitHub contributions", AL_L, 0);
+  text(cr, x, yy + 4, MONO, 6.5, W_N, cfg.dim, 1, gh ? "GitHub · commits, PRs, issues, reviews" : "local git · not GitHub contributions", AL_L, 0);
   *ow = w; *oh = yy + 24;
 }
 
 static void P_overview(cairo_t *cr, int unused, double *ow, double *oh) {
   (void)unused;
-  GitActivity *G = &M.git;
+  GitActivity *G = act_src();
   double w = 340, x = 15, iw = w - 30, yy = 14;
   char buf[96];
-  ptitle(cr, x, yy, "Local commit activity");
+  gboolean gh = cfg.commits_github;
+  ptitle(cr, x, yy, gh ? "GitHub contributions" : "Local commit activity");
   g_snprintf(buf, sizeof buf, "%d REPOS", G->nrepos_scanned);
   text(cr, x + iw, yy + 1, MONO, 7.5, W_N, cfg.sec, 1, buf, AL_R, 0);
   yy = sep(cr, x, yy + 22, iw);
@@ -391,14 +420,18 @@ static void P_overview(cairo_t *cr, int unused, double *ow, double *oh) {
     yy += 16;
   }
   yy = sep(cr, x, yy + 2, iw);
-  const char *defs[] = {"TOTAL/1Y  commits in the last 365 days", "STREAK    consecutive days with a commit, to today",
+  const char *dgh[] = {"TOTAL/1Y  contributions in a year, as on profile", "STREAK    consecutive active days, to today",
+                       "LONGEST   longest streak in the 53-week grid", "ACTIVE    days with at least one contribution",
+                       "7D        contributions in the last 7 days"};
+  const char *dloc[] = {"TOTAL/1Y  commits in the last 365 days", "STREAK    consecutive days with a commit, to today",
                         "LONGEST   longest streak in the 53-week grid", "ACTIVE    days with at least one commit",
                         "7D        commits in the last 7 days"};
-  for (int i = 0; i < 5; i++) { text(cr, x, yy, MONO, 7, W_N, cfg.sec, 1, defs[i], AL_L, iw); yy += 13; }
+  for (int i = 0; i < 5; i++) { text(cr, x, yy, MONO, 7, W_N, cfg.sec, 1, gh ? dgh[i] : dloc[i], AL_L, iw); yy += 13; }
   yy += 4;
-  g_snprintf(buf, sizeof buf, "your commits only · clones/worktrees counted once · scanned %.1fs", G->scan_ms / 1000);
+  if (gh) g_strlcpy(buf, "table: commits per repository · grid: all contributions", sizeof buf);
+  else g_snprintf(buf, sizeof buf, "your commits only · clones/worktrees counted once · scanned %.1fs", G->scan_ms / 1000);
   text(cr, x, yy, MONO, 6.5, W_N, cfg.dim, 1, buf, AL_L, iw);
-  text(cr, x, yy + 12, MONO, 6.5, W_N, cfg.dim, 1, "local git history · not GitHub contributions · click a row to open", AL_L, iw);
+  text(cr, x, yy + 12, MONO, 6.5, W_N, cfg.dim, 1, gh ? "via gh CLI · private ones included · click a row to open it" : "local git history · not GitHub contributions · click a row to open", AL_L, iw);
   *ow = w; *oh = yy + 34;
 }
 
@@ -648,7 +681,12 @@ static void pop_act(Surf *s, int kind, int idx, int button, guint32 t) {
   if (kind == HK_MENU && button == 1) menu_activate(idx);
   else if (kind == HK_LAUNCH) { pop_hide(); agent_launch(idx, g_get_home_dir()); }
   else if (kind == HK_PSESS && idx < M.nsess) { Session se = M.sess[idx]; pop_hide(); agent_focus(&se); }
-  else if (kind == HK_OVR && idx < M.git.nrepo) { char p[256]; g_strlcpy(p, M.git.repo_path[idx], sizeof p); pop_hide(); open_editor(p); }
+  else if (kind == HK_OVR && idx < act_src()->nrepo) {
+    char p[256]; g_strlcpy(p, act_src()->repo_path[idx], sizeof p);
+    pop_hide();
+    if (!cfg.commits_github) open_editor(p);
+    else if (g_str_has_prefix(p, "https://github.com/")) { const char *a[] = {"xdg-open", p, NULL}; md_spawn_argv(NULL, a); }
+  }
   else if (kind == HK_POPBODY && pop_kind == P_QUOTA && button == 3) pop_hide();
 }
 static gboolean pop_key(Surf *s, GdkEventKey *e) {
@@ -719,8 +757,15 @@ static void act_common(Surf *s, int kind, int idx, int button) {
       break;
     case HK_MOD02: if (button == 1) repos_refresh(); break;
     case HK_DAY: pop_show(P_DAY, idx, s, a, 2, TRUE); surf_redraw(m03); break;
+    case HK_SRC:
+      pop_hide();
+      cfg.commits_github = !cfg.commits_github;
+      md_config_set("commits", "source", cfg.commits_github ? "github" : "local", TRUE);
+      if (cfg.commits_github && !M.gh.ready) github_refresh();
+      surf_redraw(m03);
+      break;
     case HK_STATS: case HK_MOD03:
-      if (button == 2) git_refresh(); else pop_show(P_OVERVIEW, 0, s, hit_find(s, HK_STATS, 0), 2, TRUE);
+      if (button == 2) { if (cfg.commits_github) github_refresh(); else git_refresh(); } else pop_show(P_OVERVIEW, 0, s, hit_find(s, HK_STATS, 0), 2, TRUE);
       break;
     case HK_MOD05:
       if (pop_kind == P_SYSTEM) pop_hide(); else pop_show(P_SYSTEM, 0, s, hit_find(s, HK_MOD05, 0), 3, TRUE);
@@ -825,7 +870,8 @@ void board_qa(const char *w) {
   else if (g_str_has_prefix(w, "repo")) pop_show(P_REPO, n, m02, hit_find(m02, HK_REPO, n), 0, FALSE);
   else if (g_str_has_prefix(w, "menu")) pop_show(P_AGENTMENU, n, m02, hit_find(m02, HK_REPO, n), 0, FALSE);
   else if (g_str_has_prefix(w, "ctx")) pop_show(P_CTXMENU, n, m02, hit_find(m02, HK_REPO, n), 0, FALSE);
-  else if (!strcmp(w, "day")) { int d = M.git.today_idx; for (int k = M.git.today_idx; k >= 0; k--) if (M.git.count[k]) { d = k; break; } pop_show(P_DAY, d, m03, hit_find(m03, HK_DAY, d), 2, FALSE); }
+  else if (!strcmp(w, "day")) { GitActivity *G = act_src(); int d = G->today_idx; for (int k = G->today_idx; k >= 0; k--) if (G->count[k]) { d = k; break; } pop_show(P_DAY, d, m03, hit_find(m03, HK_DAY, d), 2, FALSE); }
+  else if (!strcmp(w, "source")) act_common(m03, HK_SRC, 0, 1);
   else if (!strcmp(w, "overview")) pop_show(P_OVERVIEW, 0, m03, hit_find(m03, HK_STATS, 0), 2, FALSE);
   else if (!strcmp(w, "system")) { pop_show(P_SYSTEM, 0, m05, hit_find(m05, HK_MOD05, 0), 3, FALSE); }
   else if (!strcmp(w, "sessions")) pop_show(P_SESSIONS, 0, m01, hit_find(m01, HK_SESSHDR, 0), 0, FALSE);

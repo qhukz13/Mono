@@ -67,6 +67,9 @@ enabled = true
 projects_dir = "~/Projects" # scanned two levels deep; dependency folders skipped
 identities = ""             # extra author e-mails (comma separated); global user.email is always included
 refresh_minutes = 20
+github = true               # GitHub contributions + open PR/issue counts through the logged-in gh CLI
+source = "local"            # local | github — what the heatmap shows (click LOCAL / GITHUB in the module header)
+github_refresh_minutes = 30 # one request, only while the desktop is visible
 
 [system]                     # 05 SYSTEM
 enabled = true

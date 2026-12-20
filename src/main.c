@@ -155,6 +155,9 @@ void md_config_load(void) {
   gstr(cfg.file_manager, sizeof cfg.file_manager, "repos.file_manager", "xdg-open");
   gstr(cfg.projects_dir, sizeof cfg.projects_dir, "commits.projects_dir", "~/Projects");
   gstr(cfg.git_identities, sizeof cfg.git_identities, "commits.identities", "");
+  cfg.github_on = gb("commits.github", TRUE);
+  cfg.commits_github = cfg.github_on && !g_ascii_strcasecmp(gs("commits.source", "local"), "github");
+  cfg.github_refresh_min = CLAMP((int)gd("commits.github_refresh_minutes", 30), 10, 1440);
   cfg.git_refresh_min = CLAMP((int)gd("commits.refresh_minutes", 20), 5, 240);
   cfg.system_refresh_s = CLAMP((int)gd("system.refresh_seconds", 2), 1, 10);
   cfg.notify_on = gb("agents.notifications", TRUE);

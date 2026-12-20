@@ -74,7 +74,7 @@ static GDate grid_start_for_now(int *today_idx) {
 void day_date(int idx, char *buf, size_t n, gboolean longfmt) {
   GDate d; g_date_clear(&d, 1);
   int y, m, dd;
-  if (sscanf(M.git.grid_start, "%d-%d-%d", &y, &m, &dd) != 3) { g_strlcpy(buf, "?", n); return; }
+  if (sscanf((cfg.commits_github ? &M.gh : &M.git)->grid_start, "%d-%d-%d", &y, &m, &dd) != 3) { g_strlcpy(buf, "?", n); return; }
   g_date_set_dmy(&d, dd, m, y); g_date_add_days(&d, idx);
   g_date_strftime(buf, n, longfmt ? "%a %d %b %Y" : "%d %b", &d);
 }
@@ -113,6 +113,42 @@ static char *git_cache_file(void) {
   char *p = g_build_filename(dir, "git-activity.tsv", NULL);
   g_free(dir);
   return p;
+}
+
+void git_grid_init(GitActivity *G) {
+  GDate gs = grid_start_for_now(&G->today_idx);
+  g_date_strftime(G->grid_start, sizeof G->grid_start, "%Y-%m-%d", &gs);
+}
+int git_day_index(const GitActivity *G, const char *iso) {
+  int y, m, d, y0, m0, d0;
+  if (sscanf(iso, "%d-%d-%d", &y, &m, &d) != 3 || sscanf(G->grid_start, "%d-%d-%d", &y0, &m0, &d0) != 3) return -1;
+  if (!g_date_valid_dmy(d, m, y)) return -1;
+  GDate a, b; g_date_clear(&a, 1); g_date_clear(&b, 1);
+  g_date_set_dmy(&a, d0, m0, y0); g_date_set_dmy(&b, d, m, y);
+  int i = g_date_days_between(&a, &b);
+  return i >= 0 && i < GIT_DAYS ? i : -1;
+}
+void git_metrics(GitActivity *G) {
+  /* metrics (documented in the popover):
+   *   TOTAL/1Y  commits in the last 365 days · STREAK consecutive days with ≥1 commit ending today (or yesterday)
+   *   LONGEST   longest such run in the grid · ACTIVE days with ≥1 commit in the grid · 7D commits in the last 7 days */
+  for (int d = 0; d <= G->today_idx; d++) {
+    if (d > G->today_idx - 365) G->total_year += G->count[d];
+    if (d > G->today_idx - 7) G->week_total += G->count[d];
+    if (G->count[d]) G->active_days++;
+    if (G->count[d] > G->max) G->max = G->count[d];
+  }
+  int s = 0, d = G->today_idx;
+  if (!G->count[d]) d--;
+  for (; d >= 0 && G->count[d]; d--) s++;
+  G->streak = s;
+  int r = 0;
+  for (d = 0; d <= G->today_idx; d++) { r = G->count[d] ? r + 1 : 0; if (r > G->longest) G->longest = r; }
+  /* heat thresholds: quartiles of the non-zero days */
+  int v[GIT_DAYS], n = 0;
+  for (d = 0; d <= G->today_idx; d++) if (G->count[d]) v[n++] = G->count[d];
+  for (int i = 1; i < n; i++) for (int j = i; j > 0 && v[j - 1] > v[j]; j--) { int t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
+  G->q[0] = n ? v[n / 4] : 1; G->q[1] = n ? v[n / 2] : 2; G->q[2] = n ? v[n * 3 / 4] : 3;
 }
 
 static void git_scan_thread(GTask *task, gpointer src, gpointer data, GCancellable *c) {
@@ -230,26 +266,7 @@ static void git_scan_thread(GTask *task, gpointer src, gpointer data, GCancellab
   g_file_set_contents_full(cf, out->str, out->len, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
   g_string_free(out, TRUE); g_free(cf);
 
-  /* metrics (documented in the popover):
-   *   TOTAL/1Y  commits in the last 365 days · STREAK consecutive days with ≥1 commit ending today (or yesterday)
-   *   LONGEST   longest such run in the grid · ACTIVE days with ≥1 commit in the grid · 7D commits in the last 7 days */
-  for (int d = 0; d <= G->today_idx; d++) {
-    if (d > G->today_idx - 365) G->total_year += G->count[d];
-    if (d > G->today_idx - 7) G->week_total += G->count[d];
-    if (G->count[d]) G->active_days++;
-    if (G->count[d] > G->max) G->max = G->count[d];
-  }
-  int s = 0, d = G->today_idx;
-  if (!G->count[d]) d--;
-  for (; d >= 0 && G->count[d]; d--) s++;
-  G->streak = s;
-  int r = 0;
-  for (d = 0; d <= G->today_idx; d++) { r = G->count[d] ? r + 1 : 0; if (r > G->longest) G->longest = r; }
-  /* heat thresholds: quartiles of the non-zero days */
-  int v[GIT_DAYS], n = 0;
-  for (d = 0; d <= G->today_idx; d++) if (G->count[d]) v[n++] = G->count[d];
-  for (int i = 1; i < n; i++) for (int j = i; j > 0 && v[j - 1] > v[j]; j--) { int t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
-  G->q[0] = n ? v[n / 4] : 1; G->q[1] = n ? v[n / 2] : 2; G->q[2] = n ? v[n * 3 / 4] : 3;
+  git_metrics(G);
   G->nrepos_scanned = scans->len;
   G->scanned_at = now_s();
   G->scan_ms = (g_get_monotonic_time() - t0) / 1000.0;
@@ -264,11 +281,11 @@ static void git_scan_thread(GTask *task, gpointer src, gpointer data, GCancellab
   g_task_return_pointer(task, G, g_free);
 }
 
-int heat_level(int c) {
+int heat_level(const GitActivity *g, int c) {
   if (c <= 0) return 0;
-  if (c <= M.git.q[0]) return 1;
-  if (c <= M.git.q[1]) return 2;
-  if (c <= M.git.q[2]) return 3;
+  if (c <= g->q[0]) return 1;
+  if (c <= g->q[1]) return 2;
+  if (c <= g->q[2]) return 3;
   return 4;
 }
 
@@ -374,6 +391,10 @@ static void repos_done(GObject *src, GAsyncResult *res, gpointer u) {
   if (g_task_propagate_boolean(G_TASK(res), NULL)) {
     memcpy(M.proj, j->rows, sizeof M.proj); M.nproj = j->n;
     board_data_changed(DATA_REPOS);
+    static char known[MAXPROJ * 128];   /* row set changed: ask for PR/issue counts of the new rows once */
+    char now[MAXPROJ * 128] = "", sl[128];
+    for (int i = 0; i < M.nproj; i++) if (github_slug(&M.proj[i], sl, sizeof sl)) { g_strlcat(now, sl, sizeof now); g_strlcat(now, " ", sizeof now); }
+    if (visible && strcmp(now, known)) { g_strlcpy(known, now, sizeof known); github_refresh(); }
   }
   g_free(j);
 }
@@ -451,8 +472,10 @@ static void find_sensors(void) {
   while (d && (e = g_dir_read_name(d)) && !bat_dir[0]) {
     char p[160]; g_snprintf(p, sizeof p, "/sys/class/power_supply/%s/type", e);
     char *t = slurp(p);
-    if (t && g_str_has_prefix(t, "Battery")) g_snprintf(bat_dir, sizeof bat_dir, "/sys/class/power_supply/%s", e);
-    g_free(t);
+    g_snprintf(p, sizeof p, "/sys/class/power_supply/%s/scope", e);
+    char *sc = slurp(p);   /* scope "Device" = battery of a wireless mouse/headset, not the laptop's */
+    if (t && g_str_has_prefix(t, "Battery") && !(sc && g_str_has_prefix(sc, "Device"))) g_snprintf(bat_dir, sizeof bat_dir, "/sys/class/power_supply/%s", e);
+    g_free(t); g_free(sc);
   }
   if (d) g_dir_close(d);
 }
@@ -581,6 +604,7 @@ static gboolean slow_tick(gpointer u) {
   gint64 t = g_get_monotonic_time() / G_USEC_PER_SEC;
   if (cfg.commits_on || cfg.repos_on) { if (t >= git_due) git_refresh(); }
   if (cfg.repos_on && t >= repos_due) repos_refresh();
+  if (cfg.commits_on || cfg.repos_on) github_tick(t);
   return G_SOURCE_CONTINUE;
 }
 void data_set_visible(gboolean on) {
@@ -592,5 +616,6 @@ void data_set_visible(gboolean on) {
 }
 void data_init(void) {
   git_due = repos_due = 0;
+  github_init();
   repos_fill();
 }

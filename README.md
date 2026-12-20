@@ -4,14 +4,20 @@ A lightweight, strictly monochrome customisation of an existing **Void Linux + X
 built around the wallpaper `~/Downloads/eyesneverlie.png`. The wallpaper is not modified. Its artwork and the
 Japanese caption are a protected region that no widget may cover.
 
-![desktop](docs/screenshots/10-desktop-redesigned.png)
+![MONO 2.0 desktop](docs/mono2/desktop.png)
+
+![Command Center](docs/mono2/command-center.png)
 
 ## What it is
 
 | Part | Implementation |
 |---|---|
-| AI quota widget (top-left) | `monodesk` (C, GTK3/Cairo) |
-| Quick notes (top-right, Super+N) | `monodesk` |
+| 01 AI quotas and agent sessions (top-left) | `monodesk` (C, GTK3/Cairo) |
+| 02 Repositories: branch, changes, ahead/behind, open PRs/issues | `monodesk` (`git`, `gh`) |
+| 03 Commit heatmap, LOCAL / GITHUB switch (bottom-left) | `monodesk` (`git`, `gh`) |
+| 05 System telemetry (bottom-right) | `monodesk` (`/proc`, `/sys`) |
+| Command Center (Super+A) | `monodesk` |
+| 04 Quick notes (top-right, Super+N) | `monodesk` |
 | Music title + audio spectrum (bottom-centre) | `monodesk` (MPRIS + libpulse-simple + built-in real FFT) |
 | Clipboard history (Super+V) | `monodesk` (in memory only) |
 | Focus mode (Super+Shift+F) | `monodesk` |
@@ -206,6 +212,7 @@ Data sources (all real, no simulation):
 - **Agents** — Claude Code `~/.claude/sessions/*.json` + optional hooks (`monodesk-hook`, writes only `{state, ts}` per session to `~/.cache/monodesk/agents/`; `scripts/claude-hooks.py remove` to drop them); Codex: event *types* of the latest rollout lines; Antigravity: process only → `RUNNING`.
 - **Repositories** — `git --no-optional-locks status --porcelain=v2`, asynchronous, every 90 s while visible, never fetches. Pins/order: `[repos] pinned`.
 - **Commits** — local history of `~/Projects` (two levels), your identities only, deduplicated by commit hash; cached in `~/.cache/monodesk/git-activity.tsv`, refreshed every 20 min only if refs changed. Not GitHub contributions.
+- **GitHub** (optional) — click `LOCAL / GITHUB` in the 03 header to show the contribution calendar instead; module 02 shows open `PR/IS` counts. One GraphQL request through the logged-in `gh` CLI every 30 min, only while the desktop is visible; the last answer is cached in `~/.cache/monodesk/github.json`. `[commits] github = false` turns all of it off.
 - **System** — `/proc`, `/sys` every 2 s while visible; process list only while the details popover is open.
 - **Command Center** — pactl, nmcli, bluetoothctl, xfpm-power-backlight-helper (pkexec), xfconf (notifyd DND), xflock4, xfce4-session-logout. Restart/shutdown/log out/suspend require a second press.
 

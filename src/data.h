@@ -3,6 +3,7 @@
 #include "md.h"
 
 /* ------------------------------------------------------------------ git activity (local commits only) */
+#define MAXPROJ_ROWS 10
 #define GIT_WEEKS 53
 #define GIT_DAYS (GIT_WEEKS * 7)
 #define MAXREPO 32
@@ -18,8 +19,10 @@ typedef struct {
   char grid_start[16];        /* YYYY-MM-DD of index 0 */
 } GitActivity;
 
+typedef struct { char slug[128]; int prs, issues; } GhRepo;
+
 /* ------------------------------------------------------------------ repositories */
-#define MAXPROJ 10
+#define MAXPROJ MAXPROJ_ROWS
 typedef struct {
   char name[40], path[256], branch[128], last_subject[96], remote_url[256];
   int modified, untracked, staged, ahead, behind;
@@ -57,7 +60,10 @@ typedef struct {
 } Telemetry;
 
 typedef struct {
-  GitActivity git;
+  GitActivity git;            /* local history */
+  GitActivity gh;             /* GitHub contribution calendar, same grid; repo_path = URL */
+  char gh_err[24];
+  GhRepo ghr[MAXPROJ_ROWS]; int nghr;
   Project proj[MAXPROJ]; int nproj;
   Session sess[MAXSESS]; int nsess;
   Telemetry tel;
@@ -73,7 +79,10 @@ void git_refresh(void);                 /* async */
 void repos_refresh(void);               /* async */
 void telemetry_sample(void);
 void top_processes(double interval);
-int heat_level(int count);
+int heat_level(const GitActivity *g, int count);
+void git_grid_init(GitActivity *g);
+int git_day_index(const GitActivity *g, const char *iso);   /* -1 when outside the grid */
+void git_metrics(GitActivity *g);
 void day_date(int idx, char *buf, size_t n, gboolean longfmt);
 void fmt_ago(gint64 t, char *b, size_t n);
 void fmt_dur(gint64 secs, char *b, size_t n);
@@ -82,6 +91,13 @@ gint64 now_s(void);
 void repo_pin(const char *name, const char *path, gboolean pin);
 char *repo_github_url(const Project *p);
 char *path_home(const char *p);
+
+/* github.c — optional, through the gh CLI */
+void github_init(void);
+void github_refresh(void);
+void github_tick(gint64 now);
+gboolean github_slug(const Project *p, char *out, size_t n);
+const GhRepo *github_repo(const Project *p);
 
 /* agents.c */
 void agents_init(void);

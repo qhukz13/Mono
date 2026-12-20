@@ -43,6 +43,8 @@ typedef struct {
   char editor[128], file_manager[128];
   char projects_dir[512], git_identities[512];
   int git_refresh_min;
+  gboolean github_on, commits_github;   /* GitHub data allowed · module 03 shows GitHub instead of local history */
+  int github_refresh_min;
   /* system */
   int system_refresh_s;
   /* agents */
