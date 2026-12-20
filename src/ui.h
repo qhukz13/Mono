@@ -22,6 +22,7 @@ struct Surf {
   int x, y, w, h;          /* screen position / size in device pixels */
   SurfDraw draw; SurfAct act; SurfHover hover; SurfKey key;
   Hit hits[512]; int nh;
+  gint64 wait_draw;      /* oldest repaint request not yet answered by a draw (monotonic us) */
   int hk, hi;              /* hovered hit */
   gboolean popup, grabbed, shown;
   double scale;
@@ -32,6 +33,7 @@ struct Surf {
 Surf *surf_desktop(const char *name, SurfDraw d, SurfAct a);
 Surf *surf_popup(const char *name, SurfDraw d, SurfAct a);
 void surf_place(Surf *s, int x, int y, int w, int h);
+void surf_active_height(Surf *s, int h_base);   /* clicks below this height pass through to the desktop */
 void surf_show(Surf *s, gboolean on);
 void surf_redraw(Surf *s);
 gboolean surf_grab(Surf *s);

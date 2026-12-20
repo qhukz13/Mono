@@ -34,13 +34,16 @@ void clear(cairo_t *cr) {
   cairo_paint(cr);
   cairo_restore(cr);
 }
+static gboolean painting_snapshot;
 static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u) {
   (void)w;
+  gboolean cr_is_window = !painting_snapshot;
   Surf *s = u;
   clear(cr);
   cairo_save(cr);
   cairo_scale(cr, s->scale, s->scale);
   Surf *prev = ui_cur;
+  if (cr_is_window) s->wait_draw = 0;
   ui_cur = s; s->nh = 0;
   s->draw(s, cr);
   ui_cur = prev;
@@ -124,23 +127,46 @@ Surf *surf_popup(const char *name, SurfDraw d, SurfAct a) {
   return s;
 }
 void surf_place(Surf *s, int x, int y, int w, int h) {
+  gboolean resized = s->w != w || s->h != h || s->scale != cfg.scale;
   s->scale = cfg.scale;
   int pw = (int)ceil(w * s->scale), ph = (int)ceil(h * s->scale);
-  if (s->w != w || s->h != h) {
+  /* GTK stops painting a mapped toplevel after each resize request until the WM acknowledges it. xfwm4 can answer two
+   * requests with one ConfigureNotify, which leaves the window frozen on its last frame for good. So desktop modules are
+   * created at their maximum size and only their drawn area follows the data (surf_active_height). A real size change
+   * (scale / row count edited in the config) gets a fresh X window. */
+  gboolean remap = !s->popup && s->shown && resized;
+  if (remap) { gtk_widget_hide(s->win); gtk_widget_unrealize(s->win); }
+  if (resized) {
     s->w = w; s->h = h;
     gtk_widget_set_size_request(s->win, pw, ph);
     gtk_window_resize(GTK_WINDOW(s->win), pw, ph);
   }
   if (s->x != x || s->y != y || !gtk_widget_get_realized(s->win)) { s->x = x; s->y = y; gtk_window_move(GTK_WINDOW(s->win), x, y); }
+  if (remap) { s->wait_draw = 0; gtk_widget_show(s->win); }
   gtk_widget_queue_draw(s->win);
+}
+void surf_active_height(Surf *s, int h) {
+  cairo_region_t *r = cairo_region_create_rectangle(&(cairo_rectangle_int_t){0, 0, (int)ceil(s->w * s->scale), (int)ceil(h * s->scale)});
+  gtk_widget_input_shape_combine_region(s->win, r);
+  cairo_region_destroy(r);
 }
 void surf_show(Surf *s, gboolean on) {
   if (on == s->shown) return;
-  s->shown = on;
+  s->shown = on; s->wait_draw = 0;
   if (on) gtk_widget_show(s->win);
   else { if (s->grabbed) surf_ungrab(s); gtk_widget_hide(s->win); s->hk = 0; s->hi = -1; }
 }
-void surf_redraw(Surf *s) { if (s && s->shown) gtk_widget_queue_draw(s->win); }
+void surf_redraw(Surf *s) {
+  if (!s || !s->shown) return;
+  gint64 now = g_get_monotonic_time();
+  if (!s->wait_draw) s->wait_draw = now;
+  else if (now - s->wait_draw > 3 * G_USEC_PER_SEC && !s->popup) {   /* safety net: never stay on a stale frame */
+    md_log("%s: repaint stalled, window remapped", s->name);
+    s->wait_draw = now;
+    gtk_widget_hide(s->win); gtk_widget_show(s->win);
+  }
+  gtk_widget_queue_draw(s->win);
+}
 
 static gboolean grab_retry(gpointer u) {
   Surf *s = u;
@@ -170,7 +196,7 @@ void surf_paint_to(Surf *s, cairo_t *cr) {
   cairo_translate(cr, s->x, s->y);
   cairo_rectangle(cr, 0, 0, s->w * s->scale, s->h * s->scale); cairo_clip(cr);
   cairo_push_group(cr);
-  on_draw(s->win, cr, s);
+  painting_snapshot = TRUE; on_draw(s->win, cr, s); painting_snapshot = FALSE;
   cairo_pop_group_to_source(cr);
   cairo_paint(cr);
   cairo_restore(cr);

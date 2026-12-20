@@ -31,6 +31,7 @@ static double bottom_y(void) { return SH() - cfg.margin_bottom - 124; }
 static int rows01(void) { return MIN(M.nsess, 5); }
 static double h01(void) { return 25 + 3 * 20 + 10 + 16 + MAX(1, rows01()) * 17 + (M.nsess > 5 ? 16 : 0); }
 
+#define H01_MAX (25 + 3 * 20 + 10 + 16 + 5 * 17 + 16)   /* five sessions + the "N more" line */
 static void draw01(Surf *s, cairo_t *cr) {
   (void)s;
   double x = PAD, y = PAD;
@@ -735,10 +736,12 @@ static void place_all(void) {
   double sc = cfg.scale;
   GdkRectangle scr = md_screen();
   int top = top_y();
-  double y01 = top - PAD, hh01 = h01() + 2 * PAD;
-  surf_place(m01, scr.x + (int)((LX - PAD) * sc), scr.y + (int)(y01 * sc), LW + 2 * PAD, (int)hh01);
+  double y01 = top - PAD;
+  surf_place(m01, scr.x + (int)((LX - PAD) * sc), scr.y + (int)(y01 * sc), LW + 2 * PAD, H01_MAX + 2 * PAD);
+  surf_active_height(m01, (int)(h01() + 2 * PAD));
   double y02 = cfg.quota_on ? top + h01() + 34 - PAD : top - PAD;
-  surf_place(m02, scr.x + (int)((LX - PAD) * sc), scr.y + (int)(y02 * sc), LW + 2 * PAD, (int)(h02() + 2 * PAD));
+  surf_place(m02, scr.x + (int)((LX - PAD) * sc), scr.y + (int)(y02 * sc), LW + 2 * PAD, 25 + 16 + CLAMP(cfg.repos_rows, 1, MAXPROJ) * 18 + 2 * PAD);
+  surf_active_height(m02, (int)(h02() + 2 * PAD));
   double yb = bottom_y() - PAD;
   surf_place(m03, scr.x + (int)((LX - PAD) * sc), scr.y + (int)(yb * sc), LW + 2 * PAD, 124 + 2 * PAD);
   surf_place(m05, scr.x + (int)((SW() - 40 - SYS_W - PAD) * sc), scr.y + (int)(yb * sc), SYS_W + 2 * PAD, 124 + 2 * PAD);

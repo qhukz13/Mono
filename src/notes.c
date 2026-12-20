@@ -219,12 +219,38 @@ static GtkWidget *make_view(void) {
   return v;
 }
 
-static gboolean buffer_empty(void) { return gtk_text_buffer_get_char_count(buf) == 0; }
+static gboolean buffer_empty(void) {   /* only whitespace counts as empty */
+  GtkTextIter it;
+  gtk_text_buffer_get_start_iter(buf, &it);
+  while (!gtk_text_iter_is_end(&it)) { if (!g_unichar_isspace(gtk_text_iter_get_char(&it))) return FALSE; gtk_text_iter_forward_char(&it); }
+  return TRUE;
+}
 
+#define NOTE_MIN 66   /* always a small visible box, three lines high */
 #define NP 12   /* window padding: corner markers sit 8 px outside the content, like every Concept C module */
+/* The window keeps one size (max_height); only the drawn frame follows the text. Resizing it while mapped could freeze
+ * its painting (see surf_place in ui.c). The unused part is transparent and passes clicks through. */
+static int frame_h(void) { return NP + 21 + gtk_widget_get_allocated_height(scroll) + NP + 2; }
+static void pass_clicks(void) {
+  int h = frame_h();
+  cairo_region_t *r = cairo_region_create_rectangle(&(cairo_rectangle_int_t){0, 0, W, h});
+  gtk_widget_input_shape_combine_region(win, r);
+  cairo_region_destroy(r);
+}
+static void on_scroll_alloc(GtkWidget *w, GdkRectangle *a, gpointer u) {
+  (void)w; (void)a; (void)u;
+  static int last_h, last_w;
+  if (frame_h() == last_h && W == last_w) return;
+  last_h = frame_h(); last_w = W;
+  pass_clicks();
+  gtk_widget_queue_draw(win);
+}
+/* the WM copies the input shape to its frame only when it changes after the window is managed */
+static gboolean shape_again(gpointer u) { (void)u; gtk_widget_input_shape_combine_region(win, NULL); pass_clicks(); return G_SOURCE_REMOVE; }
+static gboolean on_mapped(GtkWidget *w, GdkEvent *e, gpointer u) { (void)w; (void)e; (void)u; g_timeout_add(300, shape_again, NULL); return FALSE; }
 static gboolean draw_bg(GtkWidget *w, cairo_t *cr, gpointer u) {
   (void)u;
-  int ww = gtk_widget_get_allocated_width(w), hh = gtk_widget_get_allocated_height(w);
+  int ww = gtk_widget_get_allocated_width(w), hh = frame_h();
   clear(cr);
   if (editing) {
     md_set_rgb(cr, cfg.bg, 0.94);
@@ -379,8 +405,15 @@ void notes_layout(void) {
   GdkRectangle s = md_screen(), p = md_protected();
   W = MIN(cfg.notes_w, MAX(180, s.x + s.width - (p.x + p.width) - 80)) + 2 * NP;
   gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), cfg.notes_h);
-  gtk_widget_set_size_request(win, W, -1);
-  gtk_window_resize(GTK_WINDOW(win), W, 1);
+  int H = NP + 21 + MAX(NOTE_MIN, cfg.notes_h) + NP + 2, cw, ch;
+  gtk_widget_get_size_request(win, &cw, &ch);
+  if (cw != W || ch != H) {
+    gboolean vis = gtk_widget_get_visible(win);
+    if (vis) gtk_widget_hide(win);
+    gtk_widget_set_size_request(win, W, H);
+    gtk_window_resize(GTK_WINDOW(win), W, H);
+    if (vis) gtk_widget_show(win);
+  }
   gtk_window_move(GTK_WINDOW(win), s.x + s.width - (int)(40 * cfg.scale) - W + NP, s.y + (int)((cfg.panel_height + 34) * cfg.scale) - NP);
 }
 
@@ -405,12 +438,15 @@ void notes_init(void) {
   notes_restyle();
 
   win = md_desktop_window("monodesk-notes", FALSE);
-  gtk_widget_add_events(win, GDK_BUTTON_PRESS_MASK);
+  gtk_widget_add_events(win, GDK_BUTTON_PRESS_MASK | GDK_STRUCTURE_MASK);
+  g_signal_connect(win, "map-event", G_CALLBACK(on_mapped), NULL);
   g_signal_connect(win, "button-press-event", G_CALLBACK(on_win_press), NULL);
   scroll = gtk_scrolled_window_new(NULL, NULL);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
-  gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 22);
+  gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), NOTE_MIN);
+  gtk_widget_set_valign(scroll, GTK_ALIGN_START);
+  g_signal_connect_after(scroll, "size-allocate", G_CALLBACK(on_scroll_alloc), NULL);
   view = make_view();
   gtk_container_add(GTK_CONTAINER(scroll), view);
   gtk_widget_set_margin_start(scroll, NP);
